@@ -178,17 +178,24 @@ export function drawHorseAndRider(ctx: CanvasRenderingContext2D, opts: DrawHorse
   // Flowing neck mane (behind neck)
   drawNeckMane(ctx, mane, time, isMoving, rainbowBoost);
 
-  // Neck polygon with smooth curves
+  // Neck polygon with smooth curves + seamless shoulder blend
   ctx.fillStyle = horse.coat;
   ctx.strokeStyle = PALETTE.ink;
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(-12, 16);
-  ctx.quadraticCurveTo(-4, -18, 8, -32);
+  ctx.moveTo(-14, 15);
+  ctx.quadraticCurveTo(-5, -18, 7, -32);
   ctx.lineTo(24, -26);
-  ctx.quadraticCurveTo(18, 4, 8, 22);
+  ctx.quadraticCurveTo(18, 4, 8, 20);
   ctx.closePath();
   ctx.fill();
+
+  // Stroke only front & back edges of neck so shoulder blends naturally into chest
+  ctx.beginPath();
+  ctx.moveTo(-12, 10);
+  ctx.quadraticCurveTo(-5, -18, 7, -32);
+  ctx.moveTo(24, -26);
+  ctx.quadraticCurveTo(18, 4, 9, 18);
   ctx.stroke();
 
   // Cute ears (behind head)

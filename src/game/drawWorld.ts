@@ -139,7 +139,8 @@ export function renderHomeShowcase(
   shineLevel: number,
 ) {
   const biome = getBiomeById(biomeId);
-  const groundY = Math.round(height * 0.78);
+  // Keep horse, hooves, and sunlit riding path clearly framed above the bottom menu deck
+  const groundY = Math.round(height * 0.63);
   const scrollX = time * 68;
 
   ctx.save();
@@ -152,12 +153,12 @@ export function renderHomeShowcase(
   drawGroundAndPath(ctx, width, height, groundY, biome, scrollX);
 
   const horseX = width * 0.5;
+  const scale = Math.max(1.0, Math.min(1.42, height / 420));
   ctx.fillStyle = 'rgba(59, 38, 79, 0.18)';
   ctx.beginPath();
-  ctx.ellipse(horseX, groundY + 4, 58, 12, 0, 0, Math.PI * 2);
+  ctx.ellipse(horseX, groundY + 5, 58 * scale * 0.85, 12, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  const scale = Math.max(0.85, Math.min(1.22, height / 460));
   drawHorseAndRider(ctx, {
     x: horseX,
     y: groundY,
@@ -271,12 +272,17 @@ function drawFluffyCloud(ctx: CanvasRenderingContext2D, x: number, y: number, s:
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
-  ctx.beginPath();
-  ctx.arc(0, 0, 22, 0, Math.PI * 2);
-  ctx.arc(22, -8, 26, 0, Math.PI * 2);
-  ctx.arc(48, -2, 22, 0, Math.PI * 2);
-  ctx.arc(24, 10, 22, 0, Math.PI * 2);
-  ctx.fill();
+  const puffs = [
+    [0, 0, 22],
+    [22, -8, 26],
+    [48, -2, 22],
+    [24, 10, 22],
+  ] as const;
+  for (const [px, py, r] of puffs) {
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -465,11 +471,15 @@ function drawBiomeTree(
             : PALETTE.leafMint;
 
     ctx.fillStyle = canopyColor;
-    ctx.beginPath();
-    ctx.arc(-14 + sway, -48, 22, 0, Math.PI * 2);
-    ctx.arc(14 + sway, -48, 22, 0, Math.PI * 2);
-    ctx.arc(sway, -64, 24, 0, Math.PI * 2);
-    ctx.fill();
+    for (const [cx, cy, r] of [
+      [-14 + sway, -48, 22],
+      [14 + sway, -48, 22],
+      [sway, -64, 24],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   ctx.restore();
