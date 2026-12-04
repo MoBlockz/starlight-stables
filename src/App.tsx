@@ -114,6 +114,7 @@ export function App() {
       <RideScreen
         save={save}
         onSelectPace={handleSelectPace}
+        onSelectMode={handleSelectMode}
         onToggleSound={handleToggleSound}
         onRideComplete={handleRideComplete}
         onExitHome={() => setScreen('home')}

@@ -9,8 +9,7 @@ import {
   RIDER_SKINS,
   TACK_THEMES,
 } from '../game/catalog';
-import { drawHorseAndRider, drawTinyStar } from '../game/drawHorse';
-import { PALETTE, RAINBOW_RIBBON_COLORS } from '../game/palette';
+import { createShowcase3D, type Showcase3DHandle } from '../game3d/showcaseScene';
 import { soundEngine } from '../audio/soundEngine';
 import { triggerHaptic } from '../platform/ipad';
 import type { HorseStyleConfig, RiderStyleConfig, SaveState } from '../state/saveStore';
@@ -25,16 +24,6 @@ interface BoutiqueScreenProps {
 
 type BoutiqueTab = 'horse' | 'mane' | 'tack' | 'outfit' | 'rider';
 
-interface PoofSparkle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  size: number;
-  color: string;
-  life: number;
-}
-
 export function BoutiqueScreen({
   save,
   onUpdateHorseStyle,
@@ -44,120 +33,51 @@ export function BoutiqueScreen({
 }: BoutiqueScreenProps) {
   const [tab, setTab] = useState<BoutiqueTab>('horse');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const saveRef = useRef(save);
-  saveRef.current = save;
-  const poofsRef = useRef<PoofSparkle[]>([]);
-
-  const triggerDressUpSparkle = () => {
-    soundEngine.playSparkle();
-    triggerHaptic('light');
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const cx = rect.width * 0.5;
-    const cy = rect.height * 0.52;
-    for (let i = 0; i < 16; i++) {
-      const angle = (Math.PI * 2 * i) / 16;
-      const spd = 70 + Math.random() * 90;
-      poofsRef.current.push({
-        x: cx,
-        y: cy,
-        vx: Math.cos(angle) * spd,
-        vy: Math.sin(angle) * spd,
-        size: 6 + Math.random() * 5,
-        color: RAINBOW_RIBBON_COLORS[i % RAINBOW_RIBBON_COLORS.length],
-        life: 0,
-      });
-    }
-  };
+  const stageRef = useRef<Showcase3DHandle | null>(null);
+  const draggingRef = useRef(false);
+  const lastXRef = useRef(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const stage = createShowcase3D(canvas, 'boutique', save.horseStyle, save.riderStyle);
+    stageRef.current = stage;
+
+    const resizeNow = () => {
+      const rect = canvas.getBoundingClientRect();
+      stage.resize(rect.width, rect.height);
+    };
+    resizeNow();
+    window.addEventListener('resize', resizeNow);
 
     let rafId = 0;
-    let lastTime = performance.now();
-    const start = lastTime;
-
-    const frame = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-      const elapsed = (now - start) / 1000;
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.max(260, Math.round(rect.width));
-      const h = Math.max(210, Math.round(rect.height));
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
-      }
-
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      // Dreamy boutique backdrop
-      const bg = ctx.createLinearGradient(0, 0, 0, h);
-      bg.addColorStop(0, '#EFE4FF');
-      bg.addColorStop(0.6, '#FFE8F4');
-      bg.addColorStop(1, '#FFF6E8');
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, w, h);
-
-      // Floating twinkling background stars
-      for (let i = 0; i < 10; i++) {
-        const sx = ((i * 73 + 30) % (w - 40)) + 20;
-        const sy = 26 + ((i * 41) % Math.max(80, h * 0.45));
-        const r = 3 + Math.sin(elapsed * 3 + i) * 1.5;
-        drawTinyStar(ctx, sx, sy, Math.max(1.5, r), PALETTE.goldBright);
-      }
-
-      // Pastel pedestal rug
-      const groundY = Math.round(h * 0.72);
-      ctx.fillStyle = PALETTE.lavenderSoft;
-      ctx.strokeStyle = PALETTE.purpleBright;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.ellipse(w * 0.5, groundY + 6, Math.min(w * 0.38, 140), 22, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      const scale = Math.max(1.0, Math.min(1.6, Math.min(w / 320, h / 250)));
-      const latest = saveRef.current;
-      drawHorseAndRider(ctx, {
-        x: w * 0.5,
-        y: groundY,
-        scale,
-        gaitPhase: elapsed * 2.2,
-        isMoving: false,
-        showRider: true,
-        mood: 'happy',
-        time: elapsed,
-        shineLevel: 95,
-        horseStyle: latest.horseStyle,
-        riderStyle: latest.riderStyle,
-      });
-
-      // Dress-up sparkle poof
-      for (const p of poofsRef.current) {
-        p.life += dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        const alpha = Math.max(0, 1 - p.life / 0.65);
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        drawTinyStar(ctx, p.x, p.y, p.size, p.color);
-        ctx.restore();
-      }
-      poofsRef.current = poofsRef.current.filter((p) => p.life < 0.65);
-
-      rafId = requestAnimationFrame(frame);
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      stage.renderFrame(dt);
+      rafId = requestAnimationFrame(tick);
     };
+    rafId = requestAnimationFrame(tick);
 
-    rafId = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resizeNow);
+      stage.dispose();
+      stageRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    stageRef.current?.updateStyle(save.horseStyle, save.riderStyle);
+  }, [save.horseStyle, save.riderStyle]);
+
+  const triggerDressUpSparkle = () => {
+    soundEngine.playSparkle();
+    triggerHaptic('light');
+    stageRef.current?.triggerSparkleBurst();
+  };
 
   const currentHorse = getHorseById(save.horseStyle.horseId);
 
@@ -175,7 +95,7 @@ export function BoutiqueScreen({
           🏠 Home
         </button>
 
-        <h1 className="subscreen-title">👑 Royal Dress-Up Boutique</h1>
+        <h1 className="subscreen-title">👑 3D Royal Dress-Up Boutique</h1>
 
         <button
           type="button"
@@ -185,18 +105,39 @@ export function BoutiqueScreen({
             onGoRide();
           }}
         >
-          🐎 Ride!
+          🐎 Ride 3D!
         </button>
       </header>
 
       <div className="boutique-grid">
-        {/* Live Preview Stage */}
+        {/* Live 360° Spinnable 3D Preview Stage */}
         <div className="glass-panel boutique-stage">
-          <canvas ref={canvasRef} className="fullscreen-canvas" />
+          <canvas
+            ref={canvasRef}
+            className="fullscreen-canvas"
+            style={{ cursor: 'grab' }}
+            onPointerDown={(e) => {
+              draggingRef.current = true;
+              lastXRef.current = e.clientX;
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (!draggingRef.current) return;
+              const dx = e.clientX - lastXRef.current;
+              lastXRef.current = e.clientX;
+              stageRef.current?.spinBy(dx * 0.012);
+            }}
+            onPointerUp={() => {
+              draggingRef.current = false;
+            }}
+            onPointerCancel={() => {
+              draggingRef.current = false;
+            }}
+          />
           <div className="boutique-stage__label">
             <strong style={{ fontSize: 18, color: '#5B2C8E' }}>{currentHorse.name}</strong>
             <div style={{ fontSize: 13, fontWeight: 700, color: '#C84B9E' }}>
-              {currentHorse.tagline}
+              {currentHorse.tagline} • Drag to spin 360° 🔄
             </div>
           </div>
         </div>

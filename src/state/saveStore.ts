@@ -83,7 +83,7 @@ export function createDefaultSaveState(): SaveState {
     },
     selectedBiome: 'meadow',
     pace: 'trot',
-    mode: 'trail',
+    mode: 'race',
     soundEnabled: true,
     treats: {
       carrot: 10,
@@ -152,7 +152,10 @@ export function loadSaveState(storage: Pick<Storage, 'getItem'> | null = getSafe
         ? (parsed.selectedBiome as BiomeId)
         : defaults.selectedBiome,
       pace: parsed.pace === 'canter' ? 'canter' : 'trot',
-      mode: parsed.mode === 'endless' ? 'endless' : 'trail',
+      mode:
+        parsed.mode === 'explore' || parsed.mode === 'race' || parsed.mode === 'jumping'
+          ? parsed.mode
+          : defaults.mode,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
       treats: {
         carrot: Math.max(3, clampNum(parsed.treats?.carrot, 0, 999, defaults.treats.carrot)),

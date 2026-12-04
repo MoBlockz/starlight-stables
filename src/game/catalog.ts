@@ -44,7 +44,7 @@ export type RiderHairId = 'golden' | 'chestnut' | 'plum' | 'rose' | 'espresso' |
 
 export type BiomeId = 'meadow' | 'sakura' | 'snow' | 'sunset' | 'rainbow';
 export type RidePace = 'trot' | 'canter';
-export type RideMode = 'trail' | 'endless';
+export type RideMode = 'explore' | 'race' | 'jumping';
 export type TreatId = 'carrot' | 'apple' | 'sugarStar' | 'cupcake';
 
 export interface HorseDefinition {

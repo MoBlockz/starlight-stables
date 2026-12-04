@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { BIOMES, getHorseById, type BiomeId, type RideMode, type RidePace } from '../game/catalog';
-import { renderHomeShowcase } from '../game/drawWorld';
+import { createShowcase3D, type Showcase3DHandle } from '../game3d/showcaseScene';
 import { soundEngine } from '../audio/soundEngine';
 import { triggerHaptic } from '../platform/ipad';
 import type { SaveState } from '../state/saveStore';
@@ -29,49 +29,50 @@ export function HomeScreen({
   onOpenRibbons,
 }: HomeScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const saveRef = useRef(save);
-  saveRef.current = save;
+  const stageRef = useRef<Showcase3DHandle | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const stage = createShowcase3D(
+      canvas,
+      'home',
+      save.horseStyle,
+      save.riderStyle,
+      save.selectedBiome,
+    );
+    stageRef.current = stage;
+
+    const resizeNow = () => {
+      const rect = canvas.getBoundingClientRect();
+      stage.resize(rect.width, rect.height);
+    };
+    resizeNow();
+    window.addEventListener('resize', resizeNow);
 
     let rafId = 0;
-    const start = performance.now();
-
-    const draw = (now: number) => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.max(320, Math.round(rect.width));
-      const h = Math.max(240, Math.round(rect.height));
-
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
-      }
-
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const current = saveRef.current;
-      const shine = current.horseCare[current.horseStyle.horseId]?.shine ?? 80;
-      renderHomeShowcase(
-        ctx,
-        w,
-        h,
-        current.selectedBiome,
-        (now - start) / 1000,
-        current.horseStyle,
-        current.riderStyle,
-        shine,
-      );
-
-      rafId = requestAnimationFrame(draw);
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      stage.renderFrame(dt);
+      rafId = requestAnimationFrame(tick);
     };
+    rafId = requestAnimationFrame(tick);
 
-    rafId = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resizeNow);
+      stage.dispose();
+      stageRef.current = null;
+    };
+    // Initialized once; live biome/style updates flow through updateStyle below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    stageRef.current?.updateStyle(save.horseStyle, save.riderStyle, save.selectedBiome);
+  }, [save.horseStyle, save.riderStyle, save.selectedBiome]);
 
   const activeHorse = getHorseById(save.horseStyle.horseId);
 
@@ -87,7 +88,7 @@ export function HomeScreen({
               🦄
             </span>
             <div>
-              <div className="brand-badge__title">Starlight Stables</div>
+              <div className="brand-badge__title">Starlight Stables 3D</div>
               <div className="brand-badge__sub">Riding with {activeHorse.name}</div>
             </div>
           </div>
@@ -122,9 +123,9 @@ export function HomeScreen({
           </div>
         </header>
 
-        {/* Bottom Storybook Trail Picker & Actions */}
+        {/* Bottom 3D Valley & Activity Picker */}
         <section className="glass-panel home-deck">
-          <div className="biome-strip" role="radiogroup" aria-label="Choose a riding trail">
+          <div className="biome-strip" role="radiogroup" aria-label="Choose a 3D riding valley">
             {BIOMES.map((biome) => {
               const selected = save.selectedBiome === biome.id;
               const best = save.biomeProgress[biome.id]?.bestStars ?? 0;
@@ -155,26 +156,36 @@ export function HomeScreen({
 
           <div className="home-actions-row">
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <div className="toggle-group" role="group" aria-label="Ride mode">
+              <div className="toggle-group" role="group" aria-label="Choose 3D activity">
                 <button
                   type="button"
-                  className={`toggle-pill ${save.mode === 'trail' ? 'toggle-pill--active' : ''}`}
+                  className={`toggle-pill ${save.mode === 'race' ? 'toggle-pill--active' : ''}`}
                   onClick={() => {
                     soundEngine.playTap();
-                    onSelectMode('trail');
+                    onSelectMode('race');
                   }}
                 >
-                  🏰 Trail Ride
+                  🏁 Track Race
                 </button>
                 <button
                   type="button"
-                  className={`toggle-pill ${save.mode === 'endless' ? 'toggle-pill--active' : ''}`}
+                  className={`toggle-pill ${save.mode === 'jumping' ? 'toggle-pill--active' : ''}`}
                   onClick={() => {
                     soundEngine.playTap();
-                    onSelectMode('endless');
+                    onSelectMode('jumping');
                   }}
                 >
-                  🌈 Free Ride
+                  ⭐ Jump Show
+                </button>
+                <button
+                  type="button"
+                  className={`toggle-pill ${save.mode === 'explore' ? 'toggle-pill--active' : ''}`}
+                  onClick={() => {
+                    soundEngine.playTap();
+                    onSelectMode('explore');
+                  }}
+                >
+                  🌈 Free Explore
                 </button>
               </div>
 
@@ -236,7 +247,7 @@ export function HomeScreen({
                   onStartRide();
                 }}
               >
-                <span>🐎</span> Ride!
+                <span>🐎</span> Ride 3D!
               </button>
             </div>
           </div>
