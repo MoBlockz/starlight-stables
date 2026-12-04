@@ -22,7 +22,7 @@ interface StableScreenProps {
   onExitHome: () => void;
 }
 
-type CareTool = 'brush' | 'pet' | 'spin';
+type CareTool = 'brush' | 'wash' | 'pet' | 'spin';
 
 export function StableScreen({
   save,
@@ -98,14 +98,15 @@ export function StableScreen({
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = -(((clientY - rect.top) / rect.height) * 2 - 1);
 
-    const res = stage.interactStableAt(ndcX, ndcY, toolRef.current === 'brush');
+    const res = stage.interactStableAt(ndcX, ndcY, toolRef.current);
     if (!res.hit) return;
 
     const now = performance.now();
     const horseName = getHorseById(save.horseStyle.horseId).name;
 
-    if (toolRef.current === 'brush') {
-      soundEngine.playBrush();
+    if (toolRef.current === 'brush' || toolRef.current === 'wash') {
+      if (toolRef.current === 'wash') soundEngine.playSplash();
+      else soundEngine.playBrush();
       if (res.cleanedDust) {
         soundEngine.playSparkle();
         triggerHaptic('light');
@@ -113,7 +114,11 @@ export function StableScreen({
       if (now - careCooldownRef.current > 420) {
         careCooldownRef.current = now;
         onBrush();
-        setCheerMsg(`✨ ${horseName}'s coat is sparkling clean!`);
+        setCheerMsg(
+          toolRef.current === 'wash'
+            ? `🧼 Bubble bath! ${horseName} is squeaky clean!`
+            : `✨ ${horseName}'s coat is sparkling clean!`,
+        );
       }
     } else {
       if (now - careCooldownRef.current > 460) {
@@ -240,6 +245,17 @@ export function StableScreen({
               }}
             >
               🪥 Brush
+            </button>
+            <button
+              type="button"
+              className={`pill-btn ${tool === 'wash' ? 'pill-btn--active' : ''}`}
+              onClick={() => {
+                soundEngine.playTap();
+                setTool('wash');
+                setCheerMsg(`🧼 Rub ${horse.name} with sparkly soap bubbles!`);
+              }}
+            >
+              🧼 Wash
             </button>
             <button
               type="button"

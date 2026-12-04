@@ -113,6 +113,7 @@ export function App() {
     return (
       <RideScreen
         save={save}
+        onSelectBiome={handleSelectBiome}
         onSelectPace={handleSelectPace}
         onSelectMode={handleSelectMode}
         onToggleSound={handleToggleSound}

@@ -169,6 +169,16 @@ export function HomeScreen({
                 </button>
                 <button
                   type="button"
+                  className={`toggle-pill ${save.mode === 'barrels' ? 'toggle-pill--active' : ''}`}
+                  onClick={() => {
+                    soundEngine.playTap();
+                    onSelectMode('barrels');
+                  }}
+                >
+                  🛢️ Barrels
+                </button>
+                <button
+                  type="button"
                   className={`toggle-pill ${save.mode === 'jumping' ? 'toggle-pill--active' : ''}`}
                   onClick={() => {
                     soundEngine.playTap();
@@ -185,7 +195,7 @@ export function HomeScreen({
                     onSelectMode('explore');
                   }}
                 >
-                  🌈 Free Explore
+                  🌈 Explore
                 </button>
               </div>
 

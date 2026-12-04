@@ -153,7 +153,10 @@ export function loadSaveState(storage: Pick<Storage, 'getItem'> | null = getSafe
         : defaults.selectedBiome,
       pace: parsed.pace === 'canter' ? 'canter' : 'trot',
       mode:
-        parsed.mode === 'explore' || parsed.mode === 'race' || parsed.mode === 'jumping'
+        parsed.mode === 'explore' ||
+        parsed.mode === 'race' ||
+        parsed.mode === 'jumping' ||
+        parsed.mode === 'barrels'
           ? parsed.mode
           : defaults.mode,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,

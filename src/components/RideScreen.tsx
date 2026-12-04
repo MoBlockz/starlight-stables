@@ -1,15 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getBiomeById, type RideMode, type RidePace } from '../game/catalog';
-import { createWorldScene3D, type WorldScene3DHandle } from '../game3d/worldScene';
+import {
+  getBiomeById,
+  getHorseById,
+  type BiomeId,
+  type RideMode,
+  type RidePace,
+} from '../game/catalog';
 import { WORLD_3D } from '../game3d/worldLayout';
-import { WorldSim3D, type ControlInput3D } from '../game3d/worldSim';
+import {
+  createWorldScene3D,
+  type RemoteRiderSnapshot,
+  type WorldScene3DHandle,
+} from '../game3d/worldScene';
+import { WorldSim3D, type ControlInput3D, type CozyQuestState } from '../game3d/worldSim';
 import { soundEngine } from '../audio/soundEngine';
+import { multiplayerClient, type PublicRoomInfo } from '../net/multiplayerClient';
 import { triggerHaptic } from '../platform/ipad';
 import type { RideRewardSummary, SaveState } from '../state/saveStore';
 import { MiniMap } from './MiniMap';
+import { MultiplayerModal } from './MultiplayerModal';
 
 interface RideScreenProps {
   save: SaveState;
+  onSelectBiome: (biomeId: BiomeId) => void;
   onSelectPace: (pace: RidePace) => void;
   onSelectMode: (mode: RideMode) => void;
   onToggleSound: () => void;
@@ -29,17 +42,21 @@ interface Hud3DSnapshot {
   jumpsCleared: number;
   lapsCompleted: number;
   jumpShowCompleted: number;
+  barrelsRounded: number;
   boostCharge: number;
   isBoosted: boolean;
   canBoost: boolean;
   nearStablePad: boolean;
   nearFireworksPad: boolean;
+  foalEnabled: boolean;
+  quest: CozyQuestState;
   toastText: string | null;
   guideTarget: { x: number; z: number } | null;
 }
 
 export function RideScreen({
   save,
+  onSelectBiome,
   onSelectPace,
   onSelectMode,
   onToggleSound,
@@ -63,14 +80,33 @@ export function RideScreen({
   const [reward, setReward] = useState<RideRewardSummary | null>(null);
   const [simVersion, setSimVersion] = useState(0);
 
+  // Co-op Multiplayer state
+  const [mpOpen, setMpOpen] = useState(false);
+  const [mpConnected, setMpConnected] = useState(multiplayerClient.connected);
+  const [mpRoomCode, setMpRoomCode] = useState<string | null>(multiplayerClient.roomCode);
+  const [mpRooms, setMpRooms] = useState<PublicRoomInfo[]>(multiplayerClient.rooms);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [remotePlayers, setRemotePlayers] = useState<RemoteRiderSnapshot[]>(
+    multiplayerClient.getRemotePlayers(),
+  );
+  const [playerName, setPlayerName] = useState<string>(
+    () => getHorseById(save.horseStyle.horseId).name,
+  );
+  const playerNameRef = useRef(playerName);
+  playerNameRef.current = playerName;
+
   const saveRef = useRef(save);
   saveRef.current = save;
   const onRideCompleteRef = useRef(onRideComplete);
   onRideCompleteRef.current = onRideComplete;
+  const onSelectBiomeRef = useRef(onSelectBiome);
+  onSelectBiomeRef.current = onSelectBiome;
+  const onSelectModeRef = useRef(onSelectMode);
+  onSelectModeRef.current = onSelectMode;
 
   const [hud, setHud] = useState<Hud3DSnapshot>({
     x: 0,
-    z: WORLD_3D.trackRz,
+    z: 44,
     heading: Math.PI * 0.5,
     score: 0,
     stars: 0,
@@ -79,14 +115,58 @@ export function RideScreen({
     jumpsCleared: 0,
     lapsCompleted: 0,
     jumpShowCompleted: 0,
+    barrelsRounded: 0,
     boostCharge: 0,
     isBoosted: false,
     canBoost: false,
     nearStablePad: false,
     nearFireworksPad: false,
+    foalEnabled: true,
+    quest: { id: 'bunnies', icon: '🐰', label: 'Find 4 Hiding Bunnies!', progress: 0, goal: 4, completedCount: 0 },
     toastText: null,
     guideTarget: null,
   });
+
+  // Connect WebSocket co-op multiplayer cleanly on mount
+  useEffect(() => {
+    multiplayerClient.setEvents({
+      onStatusChange: (c) => setMpConnected(c),
+      onRoomsUpdated: (list) => setMpRooms(list),
+      onRoomJoined: ({ code, biomeId, mode }) => {
+        setMpRoomCode(code);
+        setMpError(null);
+        setMpOpen(false);
+        if (biomeId !== saveRef.current.selectedBiome) {
+          onSelectBiomeRef.current(biomeId);
+        }
+        if (mode !== saveRef.current.mode) {
+          onSelectModeRef.current(mode);
+        }
+        simRef.current?.showToast(`👥 Connected to Valley #${code}!`);
+      },
+      onRoomError: (msg) => setMpError(msg),
+      onPlayersChanged: (players) => {
+        setRemotePlayers(players);
+        sceneRef.current?.syncRemotePlayers(players);
+      },
+      onToast: (msg) => simRef.current?.showToast(msg),
+      onRemoteEmote: ({ fromName, kind }) => {
+        if (kind === 'fireworks') {
+          simRef.current?.launchCastleFireworks();
+          simRef.current?.showToast(`🎆 ${fromName} lit the Castle Fireworks!`);
+        } else if (kind === 'start_race') {
+          onSelectModeRef.current('race');
+          simRef.current?.setMode('race');
+          simRef.current?.showToast(`🏁 ${fromName} started a Group Race! Go!`);
+          soundEngine.playFanfare();
+        } else {
+          soundEngine.playHappyNeigh();
+          simRef.current?.showToast(`💖 ${fromName} says Hi!`);
+        }
+      },
+    });
+    multiplayerClient.connect();
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -94,45 +174,56 @@ export function RideScreen({
     setReward(null);
 
     const current = saveRef.current;
-    const sim = new WorldSim3D(current.selectedBiome, current.mode, current.pace, {
-      onHoofbeat: (step, boosted) => soundEngine.playHoofbeat(step, boosted),
-      onJump: (isDouble) => {
-        if (isDouble) soundEngine.playDoubleJump();
-        else soundEngine.playJump();
-        triggerHaptic('light');
+    const care = current.horseCare[current.horseStyle.horseId];
+    const happyBonus = Boolean(care && (care.shine >= 80 || care.bond >= 70));
+
+    const sim = new WorldSim3D(
+      current.selectedBiome,
+      current.mode,
+      current.pace,
+      {
+        onHoofbeat: (step, boosted) => soundEngine.playHoofbeat(step, boosted),
+        onJump: (isDouble) => {
+          if (isDouble) soundEngine.playDoubleJump();
+          else soundEngine.playJump();
+          triggerHaptic('light');
+        },
+        onCollect: (streak) => soundEngine.playCollect(streak),
+        onRainbowGallop: () => {
+          soundEngine.playRainbowGallop();
+          triggerHaptic('medium');
+        },
+        onGentleStumble: () => {
+          soundEngine.playGentleBoing();
+          triggerHaptic('light');
+        },
+        onSplash: () => soundEngine.playSplash(),
+        onSayHi: () => {
+          soundEngine.playHappyNeigh();
+          triggerHaptic('light');
+          multiplayerClient.sendEmote('hi');
+        },
+        onFirework: () => {
+          soundEngine.playFirework();
+          triggerHaptic('medium');
+        },
+        onLapComplete: () => {
+          soundEngine.playFanfare();
+          triggerHaptic('celebrate');
+        },
+        onActivityWin: (summary) => {
+          soundEngine.playFanfare();
+          triggerHaptic('celebrate');
+          onRideCompleteRef.current(summary);
+          window.setTimeout(() => setReward(summary), 900);
+        },
       },
-      onCollect: (streak) => soundEngine.playCollect(streak),
-      onRainbowGallop: () => {
-        soundEngine.playRainbowGallop();
-        triggerHaptic('medium');
-      },
-      onGentleStumble: () => {
-        soundEngine.playGentleBoing();
-        triggerHaptic('light');
-      },
-      onSplash: () => soundEngine.playSplash(),
-      onSayHi: () => {
-        soundEngine.playHappyNeigh();
-        triggerHaptic('light');
-      },
-      onFirework: () => {
-        soundEngine.playFirework();
-        triggerHaptic('medium');
-      },
-      onLapComplete: () => {
-        soundEngine.playFanfare();
-        triggerHaptic('celebrate');
-      },
-      onActivityWin: (summary) => {
-        soundEngine.playFanfare();
-        triggerHaptic('celebrate');
-        onRideCompleteRef.current(summary);
-        window.setTimeout(() => setReward(summary), 900);
-      },
-    });
+      happyBonus,
+    );
     simRef.current = sim;
 
     const world3d = createWorldScene3D(canvas, sim, current.horseStyle, current.riderStyle);
+    world3d.syncRemotePlayers(multiplayerClient.getRemotePlayers());
     sceneRef.current = world3d;
 
     const resizeNow = () => {
@@ -168,6 +259,23 @@ export function RideScreen({
       sim.step(dt, input, world3d.cameraYaw);
       world3d.syncAndRender(sim, dt);
 
+      // Stream smooth 20Hz live state to any co-op friends in the room!
+      const latest = saveRef.current;
+      multiplayerClient.sendPlayerState({
+        name: playerNameRef.current || 'Rider',
+        x: sim.x,
+        y: sim.worldY,
+        z: sim.z,
+        heading: sim.heading,
+        speed: sim.speed,
+        gaitPhase: sim.gaitPhase,
+        airborne: sim.y > 0.08,
+        rainbowBoost: sim.isBoosted,
+        sayHiTimer: sim.sayHiTimer,
+        horseStyle: latest.horseStyle,
+        riderStyle: latest.riderStyle,
+      });
+
       hudTimer += dt;
       if (hudTimer >= 0.08) {
         hudTimer = 0;
@@ -182,11 +290,14 @@ export function RideScreen({
           jumpsCleared: sim.jumpsCleared,
           lapsCompleted: sim.lapsCompleted,
           jumpShowCompleted: sim.jumpShowCompleted,
+          barrelsRounded: sim.barrelsRoundedCount,
           boostCharge: sim.boostCharge,
           isBoosted: sim.isBoosted,
           canBoost: sim.canActivateBoost,
           nearStablePad: sim.nearStablePad,
           nearFireworksPad: sim.nearFireworksPad,
+          foalEnabled: sim.foalEnabled,
+          quest: { ...sim.quest },
           toastText: sim.toast ? sim.toast.text : null,
           guideTarget: sim.activeGuideTarget,
         });
@@ -235,9 +346,9 @@ export function RideScreen({
     simRef.current?.triggerSayHi();
   }, []);
 
-  // Desktop keyboard controls (WASD / Arrows steer & run, Space jumps, E/Enter Rainbow Gallop, H Say Hi)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (mpOpen) return;
       keysRef.current.add(e.code);
       if (e.repeat) return;
       if (e.code === 'Space') {
@@ -260,9 +371,8 @@ export function RideScreen({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [handleJump, handleBoost, handleSayHi]);
+  }, [handleJump, handleBoost, handleSayHi, mpOpen]);
 
-  // Smooth 360° Virtual Thumbstick handler (works seamlessly on iPad touch AND mouse drag!)
   const updateJoystickFromPointer = (el: HTMLDivElement, clientX: number, clientY: number) => {
     const rect = el.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
@@ -286,7 +396,10 @@ export function RideScreen({
 
   const handleSaveAndExit = (goToStable: boolean) => {
     const sim = simRef.current;
-    if (sim && (sim.score > 0 || sim.carrotsCollected > 0 || sim.applesCollected > 0 || sim.starsCollected > 0)) {
+    if (
+      sim &&
+      (sim.score > 0 || sim.carrotsCollected > 0 || sim.applesCollected > 0 || sim.starsCollected > 0)
+    ) {
       onRideComplete(sim.buildRewardSummary());
     }
     if (goToStable) onGoStable();
@@ -306,6 +419,7 @@ export function RideScreen({
             <button
               type="button"
               className="pill-btn"
+              style={{ minHeight: 46, padding: '6px 14px', fontSize: 14 }}
               onClick={() => {
                 soundEngine.playTap();
                 handleSaveAndExit(false);
@@ -314,7 +428,6 @@ export function RideScreen({
               🏠 Home
             </button>
 
-            {/* Instant 3D Activity Switcher */}
             <div className="toggle-group" role="group" aria-label="3D riding activity">
               <button
                 type="button"
@@ -325,6 +438,16 @@ export function RideScreen({
                 }}
               >
                 🏁 Track ({hud.lapsCompleted}/{WORLD_3D.raceTotalLaps})
+              </button>
+              <button
+                type="button"
+                className={`toggle-pill ${save.mode === 'barrels' ? 'toggle-pill--active' : ''}`}
+                onClick={() => {
+                  soundEngine.playTap();
+                  onSelectMode('barrels');
+                }}
+              >
+                🛢️ Barrels ({hud.barrelsRounded}/3)
               </button>
               <button
                 type="button"
@@ -350,7 +473,19 @@ export function RideScreen({
           </div>
 
           <div className="ride-topbar-group">
-            <div className="stat-chip">
+            <button
+              type="button"
+              className={`pill-btn ${mpRoomCode ? 'pill-btn--mint' : ''}`}
+              style={{ minHeight: 44, padding: '6px 13px', fontSize: 13 }}
+              onClick={() => {
+                soundEngine.playTap();
+                setMpOpen(true);
+              }}
+            >
+              👥 {mpRoomCode ? `#${mpRoomCode} (${remotePlayers.length + 1})` : 'Together'}
+            </button>
+
+            <div className="stat-chip" style={{ minHeight: 44, fontSize: 14, padding: '6px 12px' }}>
               <span>⭐ {hud.stars}</span>
               <span>🥕 {hud.carrots}</span>
               <span>🍎 {hud.apples}</span>
@@ -358,8 +493,22 @@ export function RideScreen({
 
             <button
               type="button"
+              className={`icon-circle-btn ${hud.foalEnabled ? '' : 'opacity-60'}`}
+              style={{ width: 44, height: 44, fontSize: 19 }}
+              onClick={() => {
+                soundEngine.playSparkle();
+                simRef.current?.toggleFoal();
+              }}
+              aria-label="Toggle Baby Foal companion"
+              title="Toggle Baby Unicorn Foal companion"
+            >
+              🦄
+            </button>
+
+            <button
+              type="button"
               className="pill-btn"
-              style={{ minHeight: 46, padding: '6px 14px', fontSize: 14 }}
+              style={{ minHeight: 44, padding: '6px 12px', fontSize: 13 }}
               onClick={() => {
                 soundEngine.playTap();
                 onSelectPace(save.pace === 'trot' ? 'canter' : 'trot');
@@ -371,13 +520,12 @@ export function RideScreen({
             <button
               type="button"
               className="icon-circle-btn"
-              style={{ width: 46, height: 46, fontSize: 20 }}
+              style={{ width: 44, height: 44, fontSize: 19 }}
               onClick={() => {
                 soundEngine.playTap();
                 setWideCam((v) => !v);
               }}
               aria-label="Toggle camera angle"
-              title="Toggle Follow / Wide Camera"
             >
               🎥
             </button>
@@ -385,7 +533,7 @@ export function RideScreen({
             <button
               type="button"
               className="icon-circle-btn"
-              style={{ width: 46, height: 46, fontSize: 20 }}
+              style={{ width: 44, height: 44, fontSize: 19 }}
               onClick={() => {
                 onToggleSound();
                 triggerHaptic('light');
@@ -397,11 +545,18 @@ export function RideScreen({
           </div>
         </header>
 
-        {/* Center Floating Toast + Interactive Landmark Prompts + Mini-Map */}
+        {/* Center Floating Quest Card, Praise Toast, Landmark Prompts & Spline Mini-Map */}
         <div className="ride-middle-layer">
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
+            {save.mode === 'explore' && (
+              <div className="quest-badge-3d">
+                <span style={{ fontSize: 22 }}>{hud.quest.icon}</span>
+                <span>
+                  {hud.quest.label} ({hud.quest.progress}/{hud.quest.goal})
+                </span>
+              </div>
+            )}
             {hud.toastText && <div className="toast-banner-3d">{hud.toastText}</div>}
-
             {hud.nearStablePad && (
               <button
                 type="button"
@@ -414,12 +569,14 @@ export function RideScreen({
                 🥕 Enter Royal Stable!
               </button>
             )}
-
             {hud.nearFireworksPad && (
               <button
                 type="button"
                 className="pill-btn pill-btn--gold landmark-prompt-btn"
-                onClick={() => simRef.current?.launchCastleFireworks()}
+                onClick={() => {
+                  simRef.current?.launchCastleFireworks();
+                  multiplayerClient.sendEmote('fireworks');
+                }}
               >
                 🎆 Launch Castle Fireworks!
               </button>
@@ -433,13 +590,13 @@ export function RideScreen({
               horseZ={hud.z}
               horseHeading={hud.heading}
               guideTarget={hud.guideTarget}
+              remotePlayers={remotePlayers}
             />
           )}
         </div>
 
-        {/* Bottom iPad-First 3D Steering Joystick + Action Buttons */}
+        {/* Bottom 3D Steering Joystick + Action Buttons */}
         <footer className="ride-controls-3d">
-          {/* Left Thumb: Smooth 360° Virtual Riding Joystick */}
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
             <div
               className={`joystick-base ${stickVisual.active ? 'joystick-base--active' : ''}`}
@@ -464,9 +621,7 @@ export function RideScreen({
               </span>
               <div
                 className="joystick-knob"
-                style={{
-                  transform: `translate(${stickVisual.x}px, ${stickVisual.y}px)`,
-                }}
+                style={{ transform: `translate(${stickVisual.x}px, ${stickVisual.y}px)` }}
               >
                 🐎
               </div>
@@ -474,7 +629,6 @@ export function RideScreen({
             <span className="controls-hint-chip">Drag Stick or WASD / Arrows</span>
           </div>
 
-          {/* Right Thumb Cluster: Say Hi + Rainbow Gallop + Giant Jump! */}
           <div className="right-action-cluster">
             <button
               type="button"
@@ -537,6 +691,48 @@ export function RideScreen({
         </footer>
       </div>
 
+      {/* Co-op Multiplayer Room Modal */}
+      {mpOpen && (
+        <MultiplayerModal
+          connected={mpConnected}
+          roomCode={mpRoomCode}
+          rooms={mpRooms}
+          playerName={playerName}
+          remoteNames={remotePlayers.map((p) => p.name)}
+          errorMsg={mpError}
+          onChangeName={setPlayerName}
+          onHost={() =>
+            multiplayerClient.hostRoom({
+              name: playerName || 'Rider',
+              biomeId: save.selectedBiome,
+              mode: save.mode,
+              horseStyle: save.horseStyle,
+              riderStyle: save.riderStyle,
+            })
+          }
+          onJoin={(code) =>
+            multiplayerClient.joinRoom({
+              code,
+              name: playerName || 'Friend',
+              horseStyle: save.horseStyle,
+              riderStyle: save.riderStyle,
+            })
+          }
+          onLeave={() => {
+            multiplayerClient.leaveRoom();
+            setMpRoomCode(null);
+            setRemotePlayers([]);
+          }}
+          onStartGroupRace={() => {
+            onSelectMode('race');
+            simRef.current?.setMode('race');
+            multiplayerClient.sendEmote('start_race');
+          }}
+          onRefresh={() => multiplayerClient.refreshRooms()}
+          onClose={() => setMpOpen(false)}
+        />
+      )}
+
       {/* Royal Champion Celebration Card */}
       {reward && (
         <div className="celebration-backdrop">
@@ -547,9 +743,11 @@ export function RideScreen({
             <h2 className="subscreen-title">
               {save.mode === 'race'
                 ? 'Royal Track Champion!'
-                : save.mode === 'jumping'
-                  ? 'Show-Jumping Champion!'
-                  : 'Sparkling Valley Ride!'}
+                : save.mode === 'barrels'
+                  ? 'Barrel Racing Champion!'
+                  : save.mode === 'jumping'
+                    ? 'Show-Jumping Champion!'
+                    : 'Sparkling Valley Ride!'}
             </h2>
             <div className="celebration-stars" aria-label={`${reward.starsAwarded} out of 3 stars`}>
               {[1, 2, 3].map((n) => (n <= reward.starsAwarded ? '⭐' : '☆')).join('')}
@@ -570,7 +768,7 @@ export function RideScreen({
                   onGoStable();
                 }}
               >
-                🥕 Feed &amp; Brush
+                🥕 Wash &amp; Brush
               </button>
               <button
                 type="button"

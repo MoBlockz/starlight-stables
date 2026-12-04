@@ -1,6 +1,7 @@
-import type { BiomeId, RideMode, RidePace } from '../game/catalog';
+import type { BiomeId, HorseId, RideMode, RidePace, RiderOutfitId } from '../game/catalog';
 import { PALETTE, RAINBOW_RIBBON_COLORS } from '../game/palette';
 import type { RideRewardSummary } from '../state/saveStore';
+import { projectOntoTrack } from './tracks';
 import {
   generateWorldLayout3D,
   WORLD_3D,
@@ -8,14 +9,10 @@ import {
 } from './worldLayout';
 
 export interface ControlInput3D {
-  /** Forward/backward throttle: -1..+1 (push joystick forward or W/Up = +1) */
   throttle: number;
-  /** Steering input: -1 (left) .. +1 (right) */
   steer: number;
-  /** Optional direct camera-relative joystick vector (used for intuitive iPad 360° thumb stick!) */
   stickX?: number;
   stickY?: number;
-  /** Hold to gently speed up into a lively canter */
   sprint?: boolean;
 }
 
@@ -33,6 +30,41 @@ export interface Particle3D {
   gravity: number;
 }
 
+export interface AiRacerState {
+  id: string;
+  name: string;
+  horseId: HorseId;
+  outfitId: RiderOutfitId;
+  trackProgress: number; // 0..1 along spline
+  lateralOffset: number;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speed: number;
+  gaitPhase: number;
+}
+
+export interface FoalCompanionState {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speed: number;
+  gaitPhase: number;
+  jumpY: number;
+  vy: number;
+}
+
+export interface CozyQuestState {
+  id: 'bunnies' | 'treats' | 'fireworks';
+  icon: string;
+  label: string;
+  progress: number;
+  goal: number;
+  completedCount: number;
+}
+
 export interface WorldSimCallbacks {
   onHoofbeat?: (stepIndex: number, boosted: boolean) => void;
   onJump?: (isDouble: boolean) => void;
@@ -47,8 +79,11 @@ export interface WorldSimCallbacks {
 }
 
 /**
- * Pure TypeScript 3D Riding Simulation Engine.
- * Runs headlessly in Vitest and drives the Three.js 3D scene at 60fps in the browser/iPad!
+ * Pure TypeScript 3D Riding Simulation Engine (V2):
+ * - Solid boundary & guardrail collision (track corridor, enclosed arena, valley perimeter, buildings & bridges)
+ * - Non-circular spline elevation & bridges
+ * - Track Race + Barrel Racing + Jump Show + Free Explore with Cozy Quests
+ * - Following Baby Unicorn Foal companion + 2 Friendly AI Racing Pals!
  */
 export class WorldSim3D {
   readonly biomeId: BiomeId;
@@ -56,14 +91,16 @@ export class WorldSim3D {
   pace: RidePace;
   readonly layout: WorldLayout3D;
 
-  // Horse transform & velocity (Y is height above ground)
+  // Horse transform (groundY follows bridges/hills; y = height above groundY)
   x = 0;
-  y = 0;
-  z: number = WORLD_3D.trackRz; // Starts right at the South Royal Start/Finish Arch!
-  heading = Math.PI * 0.5; // Facing East (+X) along the Grand Oval Racetrack!
+  groundY = 0;
+  y = 0; // jump height above groundY (>= 0)
+  z = 44;
+  heading = Math.PI * 0.5;
   speed = 0;
   vy = 0;
 
+  lastTrackSampleIndex = 0;
   jumpsUsed = 0;
   jumpBuffer = 0;
   gaitPhase = 0;
@@ -72,6 +109,7 @@ export class WorldSim3D {
 
   boostCharge = 0;
   boostTimer = 0;
+  padBoostTimer = 0;
   stumbleTimer = 0;
   sayHiTimer = 0;
   splashCooldown = 0;
@@ -79,15 +117,17 @@ export class WorldSim3D {
   nearStablePad = false;
   nearFireworksPad = false;
 
-  // Activity progress (Race Laps / Jump Show / Free Explore)
+  // Activity progress
   nextCheckpointIndex = 1;
   checkpointsPassedInLap = 0;
   lapsCompleted = 0;
   jumpShowNextOrder = 0;
   jumpShowCompleted = 0;
+  barrelsRoundedCount = 0;
+  barrelDashReady = false;
   activityWon = false;
 
-  // Scores & collected treats
+  // Scores & treats
   score = 0;
   starsCollected = 0;
   carrotsCollected = 0;
@@ -95,6 +135,12 @@ export class WorldSim3D {
   jumpsCleared = 0;
   collectStreak = 0;
   streakTimer = 0;
+
+  // Companion Baby Foal & Friendly AI Racers & Cozy Quest
+  foalEnabled = true;
+  foal: FoalCompanionState;
+  aiRacers: AiRacerState[];
+  quest: CozyQuestState;
 
   toast: { text: string; age: number; maxAge: number } | null = null;
   particles: Particle3D[] = [];
@@ -107,17 +153,85 @@ export class WorldSim3D {
     mode: RideMode,
     pace: RidePace,
     callbacks: WorldSimCallbacks = {},
+    happyHorseBonus = false,
   ) {
     this.biomeId = biomeId;
     this.mode = mode;
     this.pace = pace;
     this.callbacks = callbacks;
     this.layout = generateWorldLayout3D(biomeId);
+
+    this.foal = {
+      x: 0,
+      y: 0,
+      z: 44,
+      heading: Math.PI * 0.5,
+      speed: 0,
+      gaitPhase: 0,
+      jumpY: 0,
+      vy: 0,
+    };
+
+    this.aiRacers = [
+      {
+        id: 'ai-mia',
+        name: 'Princess Mia',
+        horseId: 'blossom',
+        outfitId: 'princess',
+        trackProgress: 0.02,
+        lateralOffset: -2.4,
+        x: 0,
+        y: 0,
+        z: 44,
+        heading: Math.PI * 0.5,
+        speed: 13.5,
+        gaitPhase: 0,
+      },
+      {
+        id: 'ai-leo',
+        name: 'Prince Leo',
+        horseId: 'buttercup',
+        outfitId: 'prince',
+        trackProgress: 0.035,
+        lateralOffset: 2.4,
+        x: 0,
+        y: 0,
+        z: 44,
+        heading: Math.PI * 0.5,
+        speed: 13.0,
+        gaitPhase: 1.5,
+      },
+    ];
+
+    this.quest = {
+      id: 'bunnies',
+      icon: '🐰',
+      label: 'Find 4 Hiding Bunnies!',
+      progress: 0,
+      goal: 4,
+      completedCount: 0,
+    };
+
     this.resetSpawnForMode(mode);
+    this.syncAiPositions(0);
+
+    if (happyHorseBonus) {
+      this.boostCharge = 2;
+      this.showToast('✨ Happy Horse Bonus! +2 Rainbow Stars!');
+    }
+  }
+
+  get worldY(): number {
+    return this.groundY + this.y;
   }
 
   setPace(pace: RidePace) {
     this.pace = pace;
+  }
+
+  toggleFoal() {
+    this.foalEnabled = !this.foalEnabled;
+    this.showToast(this.foalEnabled ? '🦄 Baby Foal joined your ride!' : '🏠 Baby Foal is resting in the barn!');
   }
 
   setMode(mode: RideMode) {
@@ -128,13 +242,27 @@ export class WorldSim3D {
     this.nextCheckpointIndex = 1;
     this.jumpShowNextOrder = 0;
     this.jumpShowCompleted = 0;
+    this.barrelsRoundedCount = 0;
+    this.barrelDashReady = false;
+    for (const b of this.layout.barrels) {
+      b.rounded = false;
+      b.angleAccum = 0;
+      b.lastAngle = null;
+    }
+
     this.resetSpawnForMode(mode);
+
     if (mode === 'race') {
-      this.showToast('🏁 Track Race! Follow the golden rings!');
+      this.showToast(`🏁 ${this.layout.track.name}!`);
+      // Line AI pals cheerfully right beside the start line!
+      this.aiRacers[0].trackProgress = 0.015;
+      this.aiRacers[1].trackProgress = 0.025;
     } else if (mode === 'jumping') {
-      this.showToast('⭐ Show-Jumping Ring! Leap the sparkling hurdles!');
+      this.showToast('⭐ Show-Jumping Ring! Leap the 6 sparkling hurdles!');
+    } else if (mode === 'barrels') {
+      this.showToast('🛢️ Barrel Racing! Loop around all 3 striped barrels!');
     } else {
-      this.showToast('🌈 Free Explore! Ride anywhere in Starlight Valley!');
+      this.showToast('🌈 Free Explore! Gates are open across the valley!');
     }
   }
 
@@ -143,27 +271,39 @@ export class WorldSim3D {
     this.vy = 0;
     this.speed = 0;
     if (mode === 'jumping') {
-      // Place horse gracefully at the South entrance of the Center Show-Jumping Ring
-      this.x = -22;
-      this.z = 16;
-      this.heading = Math.PI * 0.42;
+      this.x = -18;
+      this.z = 12;
+      this.groundY = 0;
+      this.heading = Math.PI * 0.45;
+    } else if (mode === 'barrels') {
+      this.x = 0;
+      this.z = 18;
+      this.groundY = 0;
+      this.heading = Math.PI; // Facing North (-Z) toward the 3 cloverleaf barrels!
     } else {
-      // Place horse just ahead of the South Royal Start Arch on the oval track
-      this.x = -5;
-      this.z = WORLD_3D.trackRz;
-      this.heading = Math.PI * 0.5;
+      const startSample = this.layout.track.samples[0];
+      this.x = startSample.x;
+      this.z = startSample.z;
+      this.groundY = startSample.y;
+      this.heading = startSample.heading;
+      this.lastTrackSampleIndex = 0;
     }
+
+    // Place companion baby foal neatly behind the hero horse
+    this.foal.x = this.x - Math.sin(this.heading) * 3.4;
+    this.foal.z = this.z - Math.cos(this.heading) * 3.4;
+    this.foal.y = this.groundY;
+    this.foal.heading = this.heading;
   }
 
   get isBoosted(): boolean {
-    return this.boostTimer > 0;
+    return this.boostTimer > 0 || this.padBoostTimer > 0;
   }
 
   get canActivateBoost(): boolean {
     return this.boostTimer <= 0 && this.boostCharge >= WORLD_3D.boostChargeRequired;
   }
 
-  /** World target coordinate for optional gentle compass / arrow guidance */
   get activeGuideTarget(): { x: number; z: number } | null {
     if (this.mode === 'race') {
       const cp = this.layout.checkpoints[this.nextCheckpointIndex % this.layout.checkpoints.length];
@@ -175,11 +315,25 @@ export class WorldSim3D {
       );
       return target ? { x: target.x, z: target.z } : null;
     }
+    if (this.mode === 'barrels') {
+      if (this.barrelDashReady) return { x: 0, z: 18 };
+      const nextBarrel = this.layout.barrels.find((b) => !b.rounded);
+      return nextBarrel ? { x: nextBarrel.x, z: nextBarrel.z } : null;
+    }
+    // In Free Explore, gently guide toward current Cozy Quest target!
+    if (this.quest.id === 'bunnies') {
+      const hidden = this.layout.critters.find((c) => c.kind === 'bunny' && !c.foundForQuest);
+      return hidden ? { x: hidden.x, z: hidden.z } : null;
+    }
+    if (this.quest.id === 'fireworks') {
+      const pad = this.layout.pads.find((p) => p.id === 'fireworks');
+      return pad ? { x: pad.x, z: pad.z } : null;
+    }
     return null;
   }
 
   showToast(text: string) {
-    this.toast = { text, age: 0, maxAge: 2.1 };
+    this.toast = { text, age: 0, maxAge: 2.3 };
   }
 
   requestJump() {
@@ -193,18 +347,26 @@ export class WorldSim3D {
     this.boostTimer = WORLD_3D.boostDuration;
     this.showToast('🌈 Rainbow Gallop!');
     this.callbacks.onRainbowGallop?.();
-    this.spawnBurst(this.x, this.y + 1.8, this.z, 22, [...RAINBOW_RIBBON_COLORS], 6.5);
+    this.spawnBurst(this.x, this.worldY + 1.8, this.z, 22, [...RAINBOW_RIBBON_COLORS], 6.5);
     return true;
   }
 
   triggerSayHi() {
     this.sayHiTimer = 0.75;
     this.callbacks.onSayHi?.();
-    this.spawnBurst(this.x + Math.sin(this.heading) * 1.4, this.y + 2.2, this.z + Math.cos(this.heading) * 1.4, 10, [
-      PALETTE.rosePink,
-      PALETTE.goldBright,
-      PALETTE.lavender,
-    ], 4.2);
+    this.spawnBurst(
+      this.x + Math.sin(this.heading) * 1.4,
+      this.worldY + 2.2,
+      this.z + Math.cos(this.heading) * 1.4,
+      10,
+      [PALETTE.rosePink, PALETTE.goldBright, PALETTE.lavender],
+      4.2,
+    );
+
+    if (this.foalEnabled && this.foal.jumpY <= 0.05) {
+      this.foal.vy = 8.2;
+      this.foal.jumpY = 0.1;
+    }
 
     let cheeredAny = false;
     for (const c of this.layout.critters) {
@@ -233,6 +395,56 @@ export class WorldSim3D {
     this.spawnBurst(cx + 10, 21, cz, 26, [PALETTE.goldBright, PALETTE.rosePink, PALETTE.aquaPastel], 11);
     this.spawnBurst(cx, 25, cz - 4, 30, [PALETTE.lavender, PALETTE.goldBright, PALETTE.sparkleWhite], 12);
     this.score += 50;
+
+    if (this.quest.id === 'fireworks') {
+      this.advanceQuest(1);
+    }
+  }
+
+  private advanceQuest(delta: number) {
+    this.quest.progress += delta;
+    if (this.quest.progress >= this.quest.goal) {
+      this.quest.completedCount++;
+      this.score += 180;
+      this.carrotsCollected += 3;
+      this.applesCollected += 2;
+      this.callbacks.onLapComplete?.(this.quest.completedCount);
+      this.spawnBurst(this.x, this.worldY + 3.2, this.z, 24, [...RAINBOW_RIBBON_COLORS], 8.0);
+      this.showToast('🎁 Quest Complete! +5 Bonus Treats!');
+
+      // Rotate smoothly to the next cheerful visual quest!
+      if (this.quest.id === 'bunnies') {
+        this.quest = {
+          id: 'treats',
+          icon: '🍎',
+          label: 'Gather 5 Sparkle Treats!',
+          progress: 0,
+          goal: 5,
+          completedCount: this.quest.completedCount,
+        };
+      } else if (this.quest.id === 'treats') {
+        this.quest = {
+          id: 'fireworks',
+          icon: '🎆',
+          label: 'Light the Castle Fireworks!',
+          progress: 0,
+          goal: 1,
+          completedCount: this.quest.completedCount,
+        };
+      } else {
+        for (const c of this.layout.critters) {
+          if (c.kind === 'bunny') c.foundForQuest = false;
+        }
+        this.quest = {
+          id: 'bunnies',
+          icon: '🐰',
+          label: 'Find 4 Hiding Bunnies!',
+          progress: 0,
+          goal: 4,
+          completedCount: this.quest.completedCount,
+        };
+      }
+    }
   }
 
   private tryExecuteJump() {
@@ -242,21 +454,23 @@ export class WorldSim3D {
       this.jumpsUsed = 1;
       this.jumpBuffer = 0;
       this.callbacks.onJump?.(false);
-      this.spawnBurst(this.x, 0.3, this.z, 8, [PALETTE.goldBright, PALETTE.lavender], 3.2);
+      this.spawnBurst(this.x, this.groundY + 0.3, this.z, 8, [PALETTE.goldBright, PALETTE.lavender], 3.2);
       return;
     }
 
-    // Starlight Flutter double-jump mid-air!
     if (this.jumpsUsed === 1 && this.y > 0.3) {
       this.vy = Math.max(this.vy * 0.25, 0) + WORLD_3D.doubleJumpVelocity;
       this.jumpsUsed = 2;
       this.jumpBuffer = 0;
       this.callbacks.onJump?.(true);
-      this.spawnBurst(this.x, this.y + 0.8, this.z, 12, [
-        PALETTE.goldBright,
-        PALETTE.cottonPink,
-        PALETTE.aquaPastel,
-      ], 4.8);
+      this.spawnBurst(
+        this.x,
+        this.worldY + 0.8,
+        this.z,
+        12,
+        [PALETTE.goldBright, PALETTE.cottonPink, PALETTE.aquaPastel],
+        4.8,
+      );
     }
   }
 
@@ -270,6 +484,7 @@ export class WorldSim3D {
       if (this.toast.age >= this.toast.maxAge) this.toast = null;
     }
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
+    if (this.padBoostTimer > 0) this.padBoostTimer = Math.max(0, this.padBoostTimer - dt);
     if (this.stumbleTimer > 0) this.stumbleTimer = Math.max(0, this.stumbleTimer - dt);
     if (this.sayHiTimer > 0) this.sayHiTimer = Math.max(0, this.sayHiTimer - dt);
     if (this.splashCooldown > 0) this.splashCooldown = Math.max(0, this.splashCooldown - dt);
@@ -289,8 +504,6 @@ export class WorldSim3D {
 
     const stickMag = Math.hypot(input.stickX ?? 0, input.stickY ?? 0);
     if (stickMag > 0.14) {
-      // Intuitive 360° camera-relative steering for iPad thumbstick!
-      // stickY < 0 = push stick UP (away from camera), stickX > 0 = RIGHT
       const sx = input.stickX ?? 0;
       const sy = input.stickY ?? 0;
       const forwardX = Math.sin(cameraYaw);
@@ -302,7 +515,7 @@ export class WorldSim3D {
       const moveZ = forwardZ * -sy + rightZ * sx;
       const desiredHeading = Math.atan2(moveX, moveZ);
       const deltaAngle = normalizeAngle(desiredHeading - this.heading);
-      const maxTurn = WORLD_3D.turnRate * 2.1 * dt;
+      const maxTurn = WORLD_3D.turnRate * 2.15 * dt;
       this.heading = normalizeAngle(
         this.heading + Math.max(-maxTurn, Math.min(maxTurn, deltaAngle)),
       );
@@ -310,7 +523,6 @@ export class WorldSim3D {
       const targetSpeed = maxForward * Math.min(1, stickMag);
       this.speed += (targetSpeed - this.speed) * Math.min(1, dt * 6.5);
     } else {
-      // Classic keyboard / arcade steering (A/D turn, W/S throttle)
       const turnInput = Math.max(-1, Math.min(1, input.steer));
       if (Math.abs(turnInput) > 0.02) {
         this.heading = normalizeAngle(this.heading - turnInput * WORLD_3D.turnRate * dt);
@@ -325,24 +537,13 @@ export class WorldSim3D {
       this.speed += (targetSpeed - this.speed) * Math.min(1, dt * (throttle === 0 ? 5.2 : 6.0));
     }
 
-    // Move smoothly along heading
     this.x += Math.sin(this.heading) * this.speed * dt;
     this.z += Math.cos(this.heading) * this.speed * dt;
 
-    // Gentle valley boundary fence (never gets stuck — softly slides along the perimeter!)
-    const distFromOrigin = Math.hypot(this.x, this.z);
-    if (distFromOrigin > WORLD_3D.valleyRadius) {
-      const k = WORLD_3D.valleyRadius / distFromOrigin;
-      this.x *= k;
-      this.z *= k;
-    }
+    // 2. SOLID MODE-AWARE BOUNDARIES & ELEVATION (cannot clip through fences or escape bounded zones!)
+    this.enforceSolidBoundariesAndGround(dt);
 
-    // Keep horse smoothly outside the solid castle keep & barn walls
-    this.pushOutCircle(this.layout.castlePos.x, this.layout.castlePos.z, 13.5);
-    this.pushOutCircle(this.layout.stablePos.x, this.layout.stablePos.z, 10.5);
-    this.pushOutCircle(this.layout.gazeboPos.x, this.layout.gazeboPos.z, 6.2);
-
-    // 2. Vertical jump arc
+    // 3. Vertical jump arc
     if (this.y > 0 || this.vy > 0) {
       this.y += this.vy * dt;
       this.vy -= WORLD_3D.gravity * dt;
@@ -350,7 +551,7 @@ export class WorldSim3D {
         this.y = 0;
         this.vy = 0;
         this.jumpsUsed = 0;
-        this.spawnBurst(this.x, 0.2, this.z, 5, [PALETTE.pearl, PALETTE.lavenderSoft], 2.5);
+        this.spawnBurst(this.x, this.groundY + 0.2, this.z, 5, [PALETTE.pearl, PALETTE.lavenderSoft], 2.5);
       }
     }
 
@@ -361,10 +562,10 @@ export class WorldSim3D {
       }
     }
 
-    // 3. Gait stride & hoofbeats
+    // 4. Gait stride & hoofbeats
     const absSpeed = Math.abs(this.speed);
     if (absSpeed > 0.8) {
-      this.gaitPhase += (absSpeed * 0.62) * dt;
+      this.gaitPhase += absSpeed * 0.62 * dt;
       if (this.y <= 0.06) {
         const stepIdx = Math.floor(this.gaitPhase / Math.PI);
         if (stepIdx !== this.lastHoofStep) {
@@ -374,29 +575,32 @@ export class WorldSim3D {
       }
     }
 
-    // 4. Rainbow Gallop ribbon trail
+    // 5. Rainbow Gallop trailing ribbon
     if (this.isBoosted) {
       this.rainbowTrail.push({
         x: this.x - Math.sin(this.heading) * 1.4,
-        y: this.y + 1.3,
+        y: this.worldY + 1.3,
         z: this.z - Math.cos(this.heading) * 1.4,
         age: 0,
       });
       if (Math.random() < 0.4) {
-        this.spawnBurst(this.x, this.y + 1.2, this.z, 1, [...RAINBOW_RIBBON_COLORS], 2.8);
+        this.spawnBurst(this.x, this.worldY + 1.2, this.z, 1, [...RAINBOW_RIBBON_COLORS], 2.8);
       }
     }
     for (const pt of this.rainbowTrail) pt.age += dt;
     this.rainbowTrail = this.rainbowTrail.filter((pt) => pt.age < 0.75);
 
-    // 5. Hurdles, Checkpoints, Collectibles, Splash Brook, Landmarks & Critters!
+    // 6. Activities, Hurdles, Barrels, Boost Pads, Companion Foal, AI Racers & World
     this.updateHurdles(dt);
-    this.updateTrackCheckpoints();
+    this.updateBarrels();
+    this.updateTrackCheckpointsAndPads();
     this.updateCollectibles(dt);
     this.updateLandmarksAndWater();
     this.updateCritters(dt);
+    this.updateFoalCompanion(dt);
+    this.syncAiPositions(dt);
 
-    // 6. 3D Particles
+    // 7. 3D Particles
     for (const p of this.particles) {
       p.life += dt;
       p.x += p.vx * dt;
@@ -406,6 +610,82 @@ export class WorldSim3D {
       if (p.y < 0.1) p.y = 0.1;
     }
     this.particles = this.particles.filter((p) => p.life < p.maxLife);
+  }
+
+  /**
+   * Enforces impenetrable, smooth-sliding boundaries:
+   * - Track Race: locked cleanly inside the spline track corridor guardrails!
+   * - Jump Show & Barrels: locked cleanly inside the enclosed pastel Show Arena ring!
+   * - Free Explore: locked inside valley perimeter + solid buildings + solid bridge guardrails!
+   */
+  private enforceSolidBoundariesAndGround(dt: number) {
+    const track = this.layout.track;
+    const proj = projectOntoTrack(track, this.x, this.z, this.groundY, this.lastTrackSampleIndex);
+
+    if (this.mode === 'race') {
+      // Strictly keep horse inside left/right track guardrails (smooth rail slide!)
+      const maxLat = track.halfWidth - 1.15;
+      if (Math.abs(proj.signedLateral) > maxLat) {
+        const clampedLat = Math.sign(proj.signedLateral) * maxLat;
+        this.x = proj.point.x + proj.point.nx * clampedLat;
+        this.z = proj.point.z + proj.point.nz * clampedLat;
+        this.speed *= 0.96;
+      }
+      this.lastTrackSampleIndex = proj.sampleIndex;
+      this.groundY += (proj.elevationY - this.groundY) * Math.min(1, dt * 14);
+      return;
+    }
+
+    if (this.mode === 'jumping' || this.mode === 'barrels') {
+      // Strictly keep horse inside the enclosed Show Arena fence ring!
+      const maxR = WORLD_3D.arenaRadius - 1.3;
+      const dist = Math.hypot(this.x, this.z);
+      if (dist > maxR && dist > 0.001) {
+        const k = maxR / dist;
+        this.x *= k;
+        this.z *= k;
+        this.speed *= 0.96;
+      }
+      // Solid barrels gently push horse smoothly around them!
+      if (this.mode === 'barrels') {
+        for (const b of this.layout.barrels) {
+          this.pushOutCircle(b.x, b.z, 1.45);
+        }
+      }
+      this.groundY += (0 - this.groundY) * Math.min(1, dt * 12);
+      return;
+    }
+
+    // Free Explore mode: open wide gates, solid valley boundary, solid buildings, solid elevated bridge guardrails!
+    const distFromOrigin = Math.hypot(this.x, this.z);
+    const maxValley = WORLD_3D.valleyRadius - 1.5;
+    if (distFromOrigin > maxValley) {
+      const k = maxValley / distFromOrigin;
+      this.x *= k;
+      this.z *= k;
+    }
+
+    // Solid building walls
+    this.pushOutCircle(this.layout.castlePos.x, this.layout.castlePos.z, 13.5);
+    this.pushOutCircle(this.layout.stablePos.x, this.layout.stablePos.z, 10.5);
+    this.pushOutCircle(this.layout.gazeboPos.x, this.layout.gazeboPos.z, 6.2);
+
+    // Smooth elevation when riding onto the spline track's hills & bridges
+    if (proj.distance < track.halfWidth + 1.2) {
+      this.lastTrackSampleIndex = proj.sampleIndex;
+      // Keep horse safely between bridge guardrails while elevated on a high bridge/overpass!
+      if (proj.point.isBridge && this.groundY > 1.1) {
+        const maxBridgeLat = track.halfWidth - 1.1;
+        if (Math.abs(proj.signedLateral) > maxBridgeLat) {
+          const clamped = Math.sign(proj.signedLateral) * maxBridgeLat;
+          this.x = proj.point.x + proj.point.nx * clamped;
+          this.z = proj.point.z + proj.point.nz * clamped;
+        }
+      }
+      this.groundY += (proj.elevationY - this.groundY) * Math.min(1, dt * 12);
+    } else {
+      this.groundY += (0 - this.groundY) * Math.min(1, dt * 10);
+    }
   }
 
   private pushOutCircle(cx: number, cz: number, minRadius: number) {
@@ -418,14 +698,62 @@ export class WorldSim3D {
     }
   }
 
+  private updateBarrels() {
+    if (this.mode !== 'barrels') return;
+
+    const nextBarrel = this.layout.barrels.find((b) => !b.rounded);
+    if (nextBarrel) {
+      const dist = Math.hypot(this.x - nextBarrel.x, this.z - nextBarrel.z);
+      if (dist < 7.8) {
+        const angle = Math.atan2(this.z - nextBarrel.z, this.x - nextBarrel.x);
+        if (nextBarrel.lastAngle !== null) {
+          const delta = normalizeAngle(angle - nextBarrel.lastAngle);
+          nextBarrel.angleAccum += Math.abs(delta);
+        }
+        nextBarrel.lastAngle = angle;
+
+        // Generous 210° sweep around the barrel counts as cleanly rounded!
+        if (nextBarrel.angleAccum >= (210 * Math.PI) / 180) {
+          nextBarrel.rounded = true;
+          this.barrelsRoundedCount++;
+          this.score += 120;
+          this.callbacks.onCollect?.(this.barrelsRoundedCount + 2);
+          this.spawnBurst(nextBarrel.x, 2.2, nextBarrel.z, 18, [...RAINBOW_RIBBON_COLORS], 6.0);
+
+          if (this.barrelsRoundedCount >= WORLD_3D.barrelCount) {
+            this.barrelDashReady = true;
+            this.showToast('⚡ All 3 Barrels! Dash to the Finish Gate!');
+          } else {
+            this.showToast(`🛢️ Barrel ${this.barrelsRoundedCount} of 3! Nice turn!`);
+          }
+        }
+      } else {
+        nextBarrel.lastAngle = null;
+      }
+    } else if (this.barrelDashReady && !this.activityWon) {
+      // Sprint back across the south finish gate (z >= 15, |x| <= 7)
+      if (this.z >= 15 && Math.abs(this.x) <= 7.5) {
+        this.activityWon = true;
+        this.score += 200;
+        this.showToast('🏆 Barrel Racing Champion!');
+        this.launchCastleFireworks();
+        this.callbacks.onActivityWin?.(this.buildRewardSummary(3));
+      }
+    }
+  }
+
   private updateHurdles(dt: number) {
+    if (this.mode === 'barrels') return; // Keep arena clear for barrels in Barrel mode
+
     for (const h of this.layout.hurdles) {
+      if (this.mode === 'race' && h.zone !== 'track') continue;
+      if (this.mode === 'jumping' && h.zone !== 'arena') continue;
+
       if (h.clearedCooldown > 0) {
         h.clearedCooldown = Math.max(0, h.clearedCooldown - dt);
         continue;
       }
 
-      // Transform horse position into hurdle's local frame (local X along bar, local Z across bar)
       const dx = this.x - h.x;
       const dz = this.z - h.z;
       const cosR = Math.cos(-h.rotationY);
@@ -434,16 +762,15 @@ export class WorldSim3D {
       const localZ = dx * sinR + dz * cosR;
 
       if (Math.abs(localX) < h.width * 0.52 && Math.abs(localZ) < 1.35) {
-        const requiredClear = h.height * 0.62;
+        const requiredClear = h.height * 0.6;
         if (this.y >= requiredClear || this.isBoosted) {
-          // Clean, celebratory jump!
           h.clearedCooldown = 2.4;
           this.jumpsCleared++;
           this.score += 75;
           if (this.boostTimer <= 0) {
             this.boostCharge = Math.min(WORLD_3D.boostChargeRequired, this.boostCharge + 1);
           }
-          this.spawnBurst(h.x, h.height + 1.2, h.z, 16, [...RAINBOW_RIBBON_COLORS], 6.0);
+          this.spawnBurst(h.x, h.y + h.height + 1.2, h.z, 16, [...RAINBOW_RIBBON_COLORS], 6.0);
           this.callbacks.onCollect?.(this.jumpsCleared);
 
           if (this.mode === 'jumping' && h.zone === 'arena') {
@@ -464,46 +791,64 @@ export class WorldSim3D {
             this.showToast(praises[this.jumpsCleared % praises.length]);
           }
         } else {
-          // Zero-failure playful hop over the pole with flower petals!
           h.clearedCooldown = 1.6;
           this.stumbleTimer = 0.4;
           this.vy = Math.max(this.vy, 5.8);
           this.y = Math.max(this.y, 0.25);
           this.callbacks.onGentleStumble?.();
           this.showToast('🌸 Whoopsie! Hop over!');
-          this.spawnBurst(h.x, h.height, h.z, 12, [
-            PALETTE.cottonPink,
-            PALETTE.lavender,
-            PALETTE.goldBright,
-          ], 4.8);
+          this.spawnBurst(
+            h.x,
+            h.y + h.height,
+            h.z,
+            12,
+            [PALETTE.cottonPink, PALETTE.lavender, PALETTE.goldBright],
+            4.8,
+          );
         }
       }
     }
   }
 
-  private updateTrackCheckpoints() {
+  private updateTrackCheckpointsAndPads() {
+    const track = this.layout.track;
+    // Glowing Speed-Boost Star Pads on the racetrack!
+    for (const sIdx of track.boostPadIndices) {
+      const pad = track.samples[sIdx];
+      if (!pad) continue;
+      if (
+        Math.hypot(this.x - pad.x, this.z - pad.z) < 3.6 &&
+        Math.abs(this.groundY - pad.y) < 1.8 &&
+        this.padBoostTimer <= 0.2
+      ) {
+        this.padBoostTimer = 2.2;
+        this.callbacks.onRainbowGallop?.();
+        this.showToast('⚡ Star Speed Pad!');
+        this.spawnBurst(pad.x, pad.y + 1.2, pad.z, 14, [...RAINBOW_RIBBON_COLORS], 6.5);
+      }
+    }
+
     const cps = this.layout.checkpoints;
     const targetCp = cps[this.nextCheckpointIndex % cps.length];
     if (!targetCp) return;
 
     const dist = Math.hypot(this.x - targetCp.x, this.z - targetCp.z);
-    if (dist < WORLD_3D.trackHalfWidth + 2.8) {
+    if (dist < track.halfWidth + 2.6 && Math.abs(this.groundY - targetCp.y) < 2.2) {
       this.checkpointsPassedInLap++;
       this.score += 30;
-      this.spawnBurst(targetCp.x, 2.5, targetCp.z, 10, [
+      this.spawnBurst(targetCp.x, targetCp.y + 2.5, targetCp.z, 10, [
         PALETTE.goldBright,
         PALETTE.lavender,
         PALETTE.rosePink,
       ], 5.2);
       this.callbacks.onCollect?.(this.checkpointsPassedInLap);
 
-      // Crossing index 0 (the Grand Royal Finish Arch) after hitting at least 7 checkpoints finishes a lap!
       if (targetCp.index === 0 && this.checkpointsPassedInLap >= cps.length - 2) {
         this.lapsCompleted++;
         this.checkpointsPassedInLap = 0;
         this.score += 150;
         this.callbacks.onLapComplete?.(this.lapsCompleted);
-        this.spawnBurst(targetCp.x, 5.5, targetCp.z, 26, [...RAINBOW_RIBBON_COLORS], 9.5);
+        this.spawnBurst(targetCp.x, targetCp.y + 5.5, targetCp.z, 26, [...RAINBOW_RIBBON_COLORS], 9.5);
 
         if (this.mode === 'race' && this.lapsCompleted >= WORLD_3D.raceTotalLaps && !this.activityWon) {
           this.activityWon = true;
@@ -529,14 +874,12 @@ export class WorldSim3D {
     for (const c of this.layout.collectibles) {
       if (c.collected) {
         c.respawnTimer -= dt;
-        if (c.respawnTimer <= 0) {
-          c.collected = false;
-        }
+        if (c.respawnTimer <= 0) c.collected = false;
         continue;
       }
 
       const dx = this.x - c.x;
-      const dy = this.y + 1.4 - c.y;
+      const dy = this.worldY + 1.4 - c.y;
       const dz = this.z - c.z;
       const dist = Math.hypot(dx, dy, dz);
 
@@ -548,16 +891,18 @@ export class WorldSim3D {
 
       if (dist <= pickupRange) {
         c.collected = true;
-        c.respawnTimer = 20; // Gentle respawn so open valley stays full of treats!
+        c.respawnTimer = 20;
         this.collectStreak++;
         this.streakTimer = 2.6;
 
         if (c.kind === 'carrot') {
           this.carrotsCollected++;
           this.score += 30;
+          if (this.mode === 'explore' && this.quest.id === 'treats') this.advanceQuest(1);
         } else if (c.kind === 'apple') {
           this.applesCollected++;
           this.score += 35;
+          if (this.mode === 'explore' && this.quest.id === 'treats') this.advanceQuest(1);
         } else {
           this.starsCollected++;
           this.score += 20;
@@ -578,7 +923,6 @@ export class WorldSim3D {
   }
 
   private updateLandmarksAndWater() {
-    // Check Castle Fireworks Pad & Royal Stable Welcome Pad
     const fwPad = this.layout.pads.find((p) => p.id === 'fireworks');
     const stPad = this.layout.pads.find((p) => p.id === 'stable');
 
@@ -593,14 +937,18 @@ export class WorldSim3D {
       this.launchCastleFireworks();
     }
 
-    // Center sparkling fountain pond or southern brook splashing!
     const inCenterPond =
       Math.hypot(this.x - this.layout.pondPos.x, this.z - this.layout.pondPos.z) <
       this.layout.pondRadius;
     const nearBrook =
-      Math.abs(this.z - 61) < 3.6 && Math.abs(this.x) < 52 && Math.abs(this.x) > 5.5; // outside dry bridge!
+      Math.abs(this.z - 68) < 3.6 && Math.abs(this.x) < 52 && Math.abs(this.x) > 5.5;
 
-    if ((inCenterPond || nearBrook) && this.y < 0.4 && Math.abs(this.speed) > 2 && this.splashCooldown <= 0) {
+    if (
+      (inCenterPond || nearBrook) &&
+      this.worldY < 0.4 &&
+      Math.abs(this.speed) > 2 &&
+      this.splashCooldown <= 0
+    ) {
       this.splashCooldown = 0.45;
       this.callbacks.onSplash?.();
       this.spawnBurst(this.x, 0.5, this.z, 8, [
@@ -616,7 +964,7 @@ export class WorldSim3D {
       if (c.cheerTimer > 0) c.cheerTimer = Math.max(0, c.cheerTimer - dt);
 
       if (c.kind === 'foal' || c.kind === 'bunny') {
-        const orbitR = c.kind === 'foal' ? 4.2 : 2.6;
+        const orbitR = c.kind === 'foal' ? 4.0 : 2.5;
         const spd = c.kind === 'foal' ? 0.55 : 0.75;
         const a = this.elapsed * spd + c.phase;
         const nx = c.homeX + Math.cos(a) * orbitR;
@@ -626,19 +974,108 @@ export class WorldSim3D {
         c.z = nz;
       }
 
-      // Friendly automatic wave when riding right past!
-      if (c.cheerTimer <= 0 && Math.hypot(c.x - this.x, c.z - this.z) < 7.5) {
-        c.cheerTimer = 1.4;
-        this.spawnBurst(c.x, 1.5, c.z, 5, [PALETTE.rosePink, PALETTE.goldBright], 3.5);
+      const dist = Math.hypot(c.x - this.x, c.z - this.z);
+      if (c.cheerTimer <= 0 && dist < 8.5) {
+        c.cheerTimer = 1.5;
+        this.spawnBurst(c.x, 1.5, c.z, 7, [PALETTE.rosePink, PALETTE.goldBright], 3.8);
+
+        if (this.mode === 'explore' && this.quest.id === 'bunnies' && c.kind === 'bunny' && !c.foundForQuest) {
+          c.foundForQuest = true;
+          this.callbacks.onCollect?.(this.quest.progress + 2);
+          this.showToast(`🐰 Found a hiding bunny! (${this.quest.progress + 1}/${this.quest.goal})`);
+          this.advanceQuest(1);
+        }
       }
+    }
+  }
+
+  private updateFoalCompanion(dt: number) {
+    if (!this.foalEnabled) return;
+    // Target cozy spot slightly behind and to the right of hero horse
+    const targetX = this.x - Math.sin(this.heading) * 3.5 + Math.cos(this.heading) * 1.4;
+    const targetZ = this.z - Math.cos(this.heading) * 3.5 - Math.sin(this.heading) * 1.4;
+    const dx = targetX - this.foal.x;
+    const dz = targetZ - this.foal.z;
+    const dist = Math.hypot(dx, dz);
+
+    if (dist > 0.65) {
+      const followSpeed = Math.min(24, dist * 4.2);
+      this.foal.speed = followSpeed;
+      this.foal.x += (dx / dist) * followSpeed * dt;
+      this.foal.z += (dz / dist) * followSpeed * dt;
+      const targetHeading = Math.atan2(dx, dz);
+      this.foal.heading = normalizeAngle(
+        this.foal.heading + normalizeAngle(targetHeading - this.foal.heading) * Math.min(1, dt * 7),
+      );
+      this.foal.gaitPhase += followSpeed * 0.85 * dt;
+    } else {
+      this.foal.speed *= 0.85;
+    }
+
+    // Playful sympathetic hop when hero jumps!
+    if (this.y > 1.2 && this.foal.jumpY <= 0.05) {
+      this.foal.vy = 9.0;
+      this.foal.jumpY = 0.08;
+    }
+    if (this.foal.jumpY > 0 || this.foal.vy > 0) {
+      this.foal.jumpY += this.foal.vy * dt;
+      this.foal.vy -= WORLD_3D.gravity * dt;
+      if (this.foal.jumpY <= 0) {
+        this.foal.jumpY = 0;
+        this.foal.vy = 0;
+      }
+    }
+
+    this.foal.y += (this.groundY - this.foal.y) * Math.min(1, dt * 10);
+  }
+
+  private syncAiPositions(dt: number) {
+    const track = this.layout.track;
+    const samples = track.samples;
+    const playerProgress = this.lastTrackSampleIndex / samples.length;
+
+    for (let idx = 0; idx < this.aiRacers.length; idx++) {
+      const ai = this.aiRacers[idx];
+      // Friendly rubber-banding in Race mode so kids always get a fun, exciting close race!
+      const baseSpeed = this.pace === 'canter' ? 16.5 : 12.6;
+      let targetSpeed = baseSpeed + idx * 0.65;
+      if (this.mode === 'race') {
+        const aheadDelta = ((ai.trackProgress - playerProgress + 1.5) % 1) - 0.5;
+        if (aheadDelta > 0.14) targetSpeed *= 0.72; // Gently wait up if too far ahead!
+        else if (aheadDelta < -0.18) targetSpeed *= 1.25; // Cheerfully catch back up!
+      }
+      ai.speed += (targetSpeed - ai.speed) * Math.min(1, dt * 3);
+      ai.trackProgress = (ai.trackProgress + (ai.speed * dt) / Math.max(1, track.totalLength)) % 1;
+
+      const fIdx = ai.trackProgress * samples.length;
+      const i0 = Math.floor(fIdx) % samples.length;
+      const i1 = (i0 + 1) % samples.length;
+      const frac = fIdx - Math.floor(fIdx);
+      const s0 = samples[i0];
+      const s1 = samples[i1];
+
+      const cx = s0.x + (s1.x - s0.x) * frac;
+      const cy = s0.y + (s1.y - s0.y) * frac;
+      const cz = s0.z + (s1.z - s0.z) * frac;
+      const nx = s0.nx + (s1.nx - s0.nx) * frac;
+      const nz = s0.nz + (s1.nz - s0.nz) * frac;
+
+      ai.x = cx + nx * ai.lateralOffset;
+      ai.y = cy;
+      ai.z = cz + nz * ai.lateralOffset;
+      ai.heading = Math.atan2(s1.x - s0.x, s1.z - s0.z);
+      ai.gaitPhase += ai.speed * 0.62 * dt;
     }
   }
 
   buildRewardSummary(forceStars?: 1 | 2 | 3): RideRewardSummary {
     let starsAwarded: 1 | 2 | 3 = forceStars ?? 1;
     if (!forceStars) {
-      if (this.score >= 420 || this.lapsCompleted >= 1 || this.jumpsCleared >= 5) starsAwarded = 3;
-      else if (this.score >= 160 || this.jumpsCleared >= 2) starsAwarded = 2;
+      if (this.score >= 420 || this.lapsCompleted >= 1 || this.jumpsCleared >= 5 || this.barrelsRoundedCount >= 3) {
+        starsAwarded = 3;
+      } else if (this.score >= 160 || this.jumpsCleared >= 2 || this.barrelsRoundedCount >= 1) {
+        starsAwarded = 2;
+      }
     }
     return {
       biomeId: this.biomeId,

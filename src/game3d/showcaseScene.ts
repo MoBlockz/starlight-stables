@@ -3,6 +3,13 @@ import { getBiomeById, type BiomeId } from '../game/catalog';
 import { PALETTE, RAINBOW_RIBBON_COLORS } from '../game/palette';
 import type { HorseStyleConfig, RiderStyleConfig } from '../state/saveStore';
 import { animateHorseRig3D, createHorseRig3D, type HorseRig3D } from './horseMesh';
+import {
+  getCastleStoneTexture,
+  getGroundTexture,
+  getRoofShingleTexture,
+  getSkyDomeTexture,
+  getWoodPlankTexture,
+} from './textures';
 
 export type ShowcaseKind = 'home' | 'boutique' | 'stable';
 
@@ -21,7 +28,11 @@ export interface Showcase3DHandle {
   triggerSparkleBurst: (worldPos?: THREE.Vector3, colors?: readonly string[]) => void;
   triggerMunch: (treatColor: string) => void;
   setBliss: (durationMs: number) => void;
-  interactStableAt: (ndcX: number, ndcY: number, isBrush: boolean) => { hit: boolean; cleanedDust: boolean };
+  interactStableAt: (
+    ndcX: number,
+    ndcY: number,
+    mode: 'brush' | 'wash' | 'pet',
+  ) => { hit: boolean; cleanedDust: boolean };
   resetDust: () => void;
   resize: (width: number, height: number) => void;
   renderFrame: (dt: number) => void;
@@ -37,15 +48,17 @@ function mat(
     emissiveIntensity?: number;
     transparent?: boolean;
     opacity?: number;
+    map?: THREE.Texture;
   } = {},
 ) {
   const params: THREE.MeshStandardMaterialParameters = {
-    color: new THREE.Color(color),
+    color: opts.map ? new THREE.Color('#FFFFFF') : new THREE.Color(color),
     roughness: opts.roughness ?? 0.62,
     metalness: opts.metalness ?? 0.05,
     transparent: opts.transparent ?? false,
     opacity: opts.opacity ?? 1,
   };
+  if (opts.map) params.map = opts.map;
   if (opts.emissive) {
     params.emissive = new THREE.Color(opts.emissive);
     params.emissiveIntensity = opts.emissiveIntensity ?? 0.25;
@@ -67,9 +80,9 @@ export function createShowcase3D(
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.1;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.2, 140);
@@ -241,7 +254,7 @@ export function createShowcase3D(
       blissUntil = Math.max(blissUntil, performance.now() + durationMs);
     },
 
-    interactStableAt(ndcX: number, ndcY: number, isBrush: boolean) {
+    interactStableAt(ndcX: number, ndcY: number, mode: 'brush' | 'wash' | 'pet') {
       raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
       const hits = raycaster.intersectObject(horseRig.root, true);
       if (hits.length === 0) return { hit: false, cleanedDust: false };
@@ -250,16 +263,20 @@ export function createShowcase3D(
       blissUntil = performance.now() + 900;
       let cleanedDust = false;
 
-      if (isBrush) {
-        spawnParticles(pt, 3, [PALETTE.aquaPastel, PALETTE.lavender, PALETTE.sparkleWhite]);
+      if (mode === 'brush' || mode === 'wash') {
+        const bubbleCols =
+          mode === 'wash'
+            ? [PALETTE.aquaPastel, PALETTE.sparkleWhite, PALETTE.blushPink, PALETTE.skyPastel]
+            : [PALETTE.aquaPastel, PALETTE.lavender, PALETTE.sparkleWhite];
+        spawnParticles(pt, mode === 'wash' ? 5 : 3, bubbleCols);
         for (const dust of dustMeshes) {
           if (!dust.visible) continue;
           const worldDust = new THREE.Vector3();
           dust.getWorldPosition(worldDust);
-          if (worldDust.distanceTo(pt) < 0.72) {
+          if (worldDust.distanceTo(pt) < (mode === 'wash' ? 0.92 : 0.72)) {
             dust.visible = false;
             cleanedDust = true;
-            spawnParticles(worldDust, 7, [PALETTE.goldBright, PALETTE.cottonPink, PALETTE.sparkleWhite]);
+            spawnParticles(worldDust, 8, [PALETTE.goldBright, PALETTE.cottonPink, PALETTE.sparkleWhite]);
           }
         }
       } else {
@@ -389,10 +406,17 @@ export function createShowcase3D(
 }
 
 function buildHomeEnvironment(group: THREE.Group, biome: ReturnType<typeof getBiomeById>) {
-  // Lush meadow disk + curved pastel sunlit track under horse
+  // Painted 360° gradient fairytale sky dome
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(95, 24, 16),
+    new THREE.MeshBasicMaterial({ map: getSkyDomeTexture(biome), side: THREE.BackSide, fog: false }),
+  );
+  group.add(skyDome);
+
+  // Painted meadow disk + sunlit path ring under horse
   const floor = new THREE.Mesh(
     new THREE.CircleGeometry(65, 48),
-    mat(biome.groundTop, { roughness: 0.9 }),
+    mat(biome.groundTop, { map: getGroundTexture(biome, 16), roughness: 0.9 }),
   );
   floor.rotation.x = -Math.PI * 0.5;
   floor.receiveShadow = true;
@@ -407,13 +431,13 @@ function buildHomeEnvironment(group: THREE.Group, biome: ReturnType<typeof getBi
   track.receiveShadow = true;
   group.add(track);
 
-  // Cute distant 3D castle backdrop framed nicely behind the horse
+  // Detailed stone & shingle 3D castle backdrop framed nicely behind the horse
   const castle = new THREE.Group();
   castle.position.set(-2.5, 0, -24);
-  const wallMat = mat(biome.castleColor);
-  const roofMat = mat(biome.castleRoof);
+  const wallMat = mat(biome.castleColor, { map: getCastleStoneTexture(biome.castleColor) });
+  const roofMat = mat(biome.castleRoof, { map: getRoofShingleTexture(biome.castleRoof) });
   const goldMat = mat(PALETTE.goldBright, { emissive: PALETTE.gold, emissiveIntensity: 0.25 });
-  const winMat = mat(PALETTE.cottonPink, { emissive: PALETTE.rosePink, emissiveIntensity: 0.25 });
+  const winMat = mat(PALETTE.cottonPink, { emissive: PALETTE.rosePink, emissiveIntensity: 0.35 });
 
   const keep = new THREE.Mesh(new THREE.BoxGeometry(7, 5, 5), wallMat);
   keep.position.set(0, 2.5, 0);
@@ -529,8 +553,11 @@ function buildStableBarnStage(group: THREE.Group) {
   rug.receiveShadow = true;
   group.add(rug);
 
-  // Cozy pastel cherry-wood back barn wall
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(16, 7.5, 0.4), mat('#FCE5F1', { roughness: 0.8 }));
+  // Cozy pastel cherry-wood planked back barn wall
+  const backWall = new THREE.Mesh(
+    new THREE.BoxGeometry(16, 7.5, 0.4),
+    mat('#FCE5F1', { map: getWoodPlankTexture('#FCE5F1'), roughness: 0.78 }),
+  );
   backWall.position.set(0, 3.7, -3.4);
   group.add(backWall);
 

@@ -1,31 +1,36 @@
 import { createRng, hashString } from '../game/prng';
 import type { BiomeId } from '../game/catalog';
+import {
+  buildBiomeTrack3D,
+  minDistanceToTrack,
+  type SplineTrack3D,
+} from './tracks';
 
 /**
- * Spatial layout & mathematical geometry of the 3D Starlight Valley Riding Park.
- * Pure TypeScript (no Three.js runtime required) so Vitest can verify all
- * clearance, boundary, track, and landmark invariants headlessly!
+ * Spatial layout & geometry of the upgraded 3D Starlight Valley Riding Park:
+ * - Biome-specific non-circular spline racetrack (Cloverleaf, Figure-8 Overpass, Ice Tunnel, Canyon, Double-Chicane)
+ * - Enclosed Center Show-Jumping & Barrel Racing Arena (r = 25)
+ * - Interactive Landmarks, Cozy Mini-Quests, Following Baby Foal & Friendly AI Race Pals!
  */
 
 export const WORLD_3D = {
-  valleyRadius: 94,
-  trackRx: 55,
-  trackRz: 39,
-  trackHalfWidth: 6.2,
+  valleyRadius: 96,
+  arenaRadius: 24.5,
   checkpointCount: 10,
   raceTotalLaps: 2,
   jumpShowTarget: 6,
-  // Horse physics in meters/world-units
+  barrelCount: 3,
+  // Horse physics in world meters
   gravity: 28,
   jumpVelocity: 11.4,
   doubleJumpVelocity: 8.8,
-  trotSpeed: 13.5,
-  canterSpeed: 18.8,
+  trotSpeed: 14.0,
+  canterSpeed: 19.6,
   reverseSpeed: 5.5,
   boostMultiplier: 1.38,
   boostChargeRequired: 5,
   boostDuration: 6.0,
-  turnRate: 2.35, // rad/s — smooth & gentle for 5-year-olds
+  turnRate: 2.45,
 } as const;
 
 export interface Vec2 {
@@ -35,23 +40,35 @@ export interface Vec2 {
 
 export interface TrackCheckpoint {
   index: number;
+  sampleIndex: number;
   x: number;
+  y: number;
   z: number;
-  angle: number; // parametric angle on oval
-  heading: number; // direction of travel along track (atan2(dx, dz))
+  heading: number;
 }
 
 export interface ArenaHurdle {
   id: number;
   x: number;
+  y: number;
   z: number;
-  rotationY: number; // orientation of hurdle pole (horse jumps perpendicular to pole)
+  rotationY: number;
   width: number;
   height: number;
   kind: 'hurdle' | 'rainbowHoop' | 'flowerWall' | 'log';
   zone: 'arena' | 'track';
   clearedCooldown: number;
-  orderIndex?: number; // 0..5 for Jump Show sequence
+  orderIndex?: number;
+}
+
+export interface BarrelTarget {
+  index: number; // 0, 1, 2 (Classic cloverleaf triangle!)
+  x: number;
+  z: number;
+  color: string;
+  rounded: boolean;
+  angleAccum: number;
+  lastAngle: number | null;
 }
 
 export interface WorldCollectible3D {
@@ -76,6 +93,7 @@ export interface CritterFriend3D {
   tint: number;
   phase: number;
   cheerTimer: number;
+  foundForQuest?: boolean;
 }
 
 export interface InteractivePad {
@@ -95,8 +113,10 @@ export interface SceneryTree3D {
 
 export interface WorldLayout3D {
   biomeId: BiomeId;
+  track: SplineTrack3D;
   checkpoints: TrackCheckpoint[];
   hurdles: ArenaHurdle[];
+  barrels: BarrelTarget[];
   collectibles: WorldCollectible3D[];
   critters: CritterFriend3D[];
   pads: InteractivePad[];
@@ -109,83 +129,86 @@ export interface WorldLayout3D {
   brookPoints: Vec2[];
 }
 
-/** Parametric point on the oval Starlight Racetrack. Angle 0 = South start arch going East (+X). */
-export function trackPointAt(t: number): Vec2 {
-  // Start at south straightaway (x = 0, z = +trackRz) moving counter-clockwise (+X -> North -> -X -> South)
-  const theta = Math.PI * 0.5 - t;
-  return {
-    x: Math.cos(theta) * WORLD_3D.trackRx,
-    z: Math.sin(theta) * WORLD_3D.trackRz,
-  };
-}
-
-/** Forward travel heading (atan2(dx, dz)) along the track at parametric angle t */
-export function trackHeadingAt(t: number): number {
-  const a = trackPointAt(t - 0.01);
-  const b = trackPointAt(t + 0.01);
-  return Math.atan2(b.x - a.x, b.z - a.z);
-}
-
-/** Signed distance from the oval track centerline (0 = dead center on dirt track) */
-export function distanceToTrackCenter(x: number, z: number): number {
-  const nx = x / WORLD_3D.trackRx;
-  const nz = z / WORLD_3D.trackRz;
-  const r = Math.hypot(nx, nz);
-  if (r < 0.0001) return Math.min(WORLD_3D.trackRx, WORLD_3D.trackRz);
-  // Approximate Euclidean distance to ellipse
-  const avgR = (WORLD_3D.trackRx + WORLD_3D.trackRz) * 0.5;
-  return Math.abs(r - 1) * avgR;
-}
-
 export function computeSingleJumpApex3D(): number {
   return (WORLD_3D.jumpVelocity * WORLD_3D.jumpVelocity) / (2 * WORLD_3D.gravity);
 }
 
 export function generateWorldLayout3D(biomeId: BiomeId): WorldLayout3D {
-  const rng = createRng(hashString(`starlight-3d-${biomeId}`));
+  const rng = createRng(hashString(`starlight-3d-v2-${biomeId}`));
+  const track = buildBiomeTrack3D(biomeId);
 
-  // 1. 10 evenly spaced checkpoints around the Grand Oval Racetrack
+  // 1. 10 evenly spaced checkpoints right along the biome's non-circular spline track!
   const checkpoints: TrackCheckpoint[] = [];
   for (let i = 0; i < WORLD_3D.checkpointCount; i++) {
-    const angle = (i / WORLD_3D.checkpointCount) * Math.PI * 2;
-    const pt = trackPointAt(angle);
+    const sIdx = Math.floor((i / WORLD_3D.checkpointCount) * track.samples.length);
+    const s = track.samples[sIdx];
     checkpoints.push({
       index: i,
-      x: pt.x,
-      z: pt.z,
-      angle,
-      heading: trackHeadingAt(angle),
+      sampleIndex: sIdx,
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      heading: s.heading,
     });
   }
 
-  // 2. Show-Jumping Arena hurdles inside the center meadow + 2 optional playful track jumps
+  // 2. Center Show-Jumping Arena Hurdles (6 scenic hurdles inside r=24.5) + 2 Track Jumps
+  const tJump1 = track.samples[Math.floor(track.samples.length * 0.27)];
+  const tJump2 = track.samples[Math.floor(track.samples.length * 0.77)];
+
   const hurdles: ArenaHurdle[] = [
-    // Center Show-Jumping Arena (6 scenic hurdles in a gentle figure-loop!)
-    { id: 1, x: -16, z: 10, rotationY: 0.35, width: 6.2, height: 1.35, kind: 'hurdle', zone: 'arena', clearedCooldown: 0, orderIndex: 0 },
-    { id: 2, x: 0, z: 14, rotationY: 0, width: 6.4, height: 1.4, kind: 'rainbowHoop', zone: 'arena', clearedCooldown: 0, orderIndex: 1 },
-    { id: 3, x: 18, z: 8, rotationY: -0.45, width: 6.2, height: 1.35, kind: 'flowerWall', zone: 'arena', clearedCooldown: 0, orderIndex: 2 },
-    { id: 4, x: 16, z: -10, rotationY: 0.45, width: 6.2, height: 1.4, kind: 'hurdle', zone: 'arena', clearedCooldown: 0, orderIndex: 3 },
-    { id: 5, x: 0, z: -13, rotationY: 0, width: 6.4, height: 1.45, kind: 'rainbowHoop', zone: 'arena', clearedCooldown: 0, orderIndex: 4 },
-    { id: 6, x: -18, z: -8, rotationY: -0.45, width: 6.0, height: 1.3, kind: 'log', zone: 'arena', clearedCooldown: 0, orderIndex: 5 },
-    // 2 wide festive jumps on the north & east track straights (optional — plenty of room beside or over!)
-    { id: 7, x: 0, z: -WORLD_3D.trackRz, rotationY: Math.PI * 0.5, width: 6.8, height: 1.25, kind: 'hurdle', zone: 'track', clearedCooldown: 0 },
-    { id: 8, x: WORLD_3D.trackRx, z: 0, rotationY: 0, width: 6.8, height: 1.25, kind: 'flowerWall', zone: 'track', clearedCooldown: 0 },
+    { id: 1, x: -14, y: 0, z: 10, rotationY: 0.42, width: 6.0, height: 1.32, kind: 'hurdle', zone: 'arena', clearedCooldown: 0, orderIndex: 0 },
+    { id: 2, x: 0, y: 0, z: 15, rotationY: 0, width: 6.2, height: 1.38, kind: 'rainbowHoop', zone: 'arena', clearedCooldown: 0, orderIndex: 1 },
+    { id: 3, x: 15, y: 0, z: 8, rotationY: -0.48, width: 6.0, height: 1.34, kind: 'flowerWall', zone: 'arena', clearedCooldown: 0, orderIndex: 2 },
+    { id: 4, x: 14, y: 0, z: -10, rotationY: 0.48, width: 6.0, height: 1.38, kind: 'hurdle', zone: 'arena', clearedCooldown: 0, orderIndex: 3 },
+    { id: 5, x: 0, y: 0, z: -15, rotationY: 0, width: 6.2, height: 1.4, kind: 'rainbowHoop', zone: 'arena', clearedCooldown: 0, orderIndex: 4 },
+    { id: 6, x: -15, y: 0, z: -8, rotationY: -0.45, width: 5.8, height: 1.28, kind: 'log', zone: 'arena', clearedCooldown: 0, orderIndex: 5 },
+    // 2 wide playful jumps right on the spline racetrack!
+    {
+      id: 7,
+      x: tJump1.x,
+      y: tJump1.y,
+      z: tJump1.z,
+      rotationY: tJump1.heading,
+      width: 6.6,
+      height: 1.24,
+      kind: 'hurdle',
+      zone: 'track',
+      clearedCooldown: 0,
+    },
+    {
+      id: 8,
+      x: tJump2.x,
+      y: tJump2.y,
+      z: tJump2.z,
+      rotationY: tJump2.heading,
+      width: 6.6,
+      height: 1.24,
+      kind: 'flowerWall',
+      zone: 'track',
+      clearedCooldown: 0,
+    },
   ];
 
-  // 3. Generous floating collectibles (stars around track, jump arcs over hurdles, treats in Orchard!)
+  // 3. Classic 3-Barrel Cloverleaf Triangle inside the Show Arena!
+  const barrels: BarrelTarget[] = [
+    { index: 0, x: 10.5, z: 2.5, color: '#F279B8', rounded: false, angleAccum: 0, lastAngle: null },
+    { index: 1, x: -10.5, z: 2.5, color: '#A16AE8', rounded: false, angleAccum: 0, lastAngle: null },
+    { index: 2, x: 0, z: -12.5, color: '#F5C542', rounded: false, angleAccum: 0, lastAngle: null },
+  ];
+
+  // 4. Floating 3D Collectibles along the spline track, over hurdles, and in the Orchard!
   const collectibles: WorldCollectible3D[] = [];
   let nextColId = 1;
 
-  // Stars & treats along the oval track
-  for (let i = 0; i < 20; i++) {
-    const angle = ((i + 0.5) / 20) * Math.PI * 2;
-    const pt = trackPointAt(angle);
+  for (let i = 0; i < 24; i++) {
+    const s = track.samples[Math.floor(((i + 0.5) / 24) * track.samples.length)];
     const kind = i % 5 === 0 ? 'carrot' : i % 7 === 0 ? 'apple' : 'star';
     collectibles.push({
       id: nextColId++,
-      x: pt.x,
-      y: 1.6,
-      z: pt.z,
+      x: s.x,
+      y: s.y + 1.65,
+      z: s.z,
       kind,
       collected: false,
       respawnTimer: 0,
@@ -193,12 +216,11 @@ export function generateWorldLayout3D(biomeId: BiomeId): WorldLayout3D {
     });
   }
 
-  // Reward star & heart directly over every hurdle so jumping feels magical!
   for (const h of hurdles) {
     collectibles.push({
       id: nextColId++,
       x: h.x,
-      y: h.height + 1.8,
+      y: h.y + h.height + 1.75,
       z: h.z,
       kind: h.kind === 'rainbowHoop' ? 'heart' : 'star',
       collected: false,
@@ -207,14 +229,13 @@ export function generateWorldLayout3D(biomeId: BiomeId): WorldLayout3D {
     });
   }
 
-  // Treat Orchard cluster (east-northeast meadow)
   const orchardSpots: [number, number, 'carrot' | 'apple' | 'heart'][] = [
-    [68, -28, 'apple'],
-    [74, -22, 'carrot'],
-    [64, -36, 'apple'],
-    [76, -34, 'carrot'],
-    [71, -42, 'heart'],
-    [58, -44, 'carrot'],
+    [80, -10, 'apple'],
+    [84, -2, 'carrot'],
+    [78, -22, 'apple'],
+    [86, -18, 'carrot'],
+    [82, 8, 'heart'],
+    [76, 18, 'carrot'],
   ];
   for (const [ox, oz, kind] of orchardSpots) {
     collectibles.push({
@@ -229,66 +250,65 @@ export function generateWorldLayout3D(biomeId: BiomeId): WorldLayout3D {
     });
   }
 
-  // 4. Interactive Landmarks
-  const castlePos: Vec2 = { x: 0, z: -74 };
-  const stablePos: Vec2 = { x: -78, z: -4 };
-  const gazeboPos: Vec2 = { x: -66, z: 46 };
-  const pondPos: Vec2 = { x: 0, z: 0 }; // sparkling center fountain-pond
-  const pondRadius = 5.4;
+  // 5. Interactive Landmarks safely placed clear of every biome's spline track!
+  const castlePos: Vec2 = { x: 0, z: -84 };
+  const stablePos: Vec2 = { x: -84, z: 6 };
+  const gazeboPos: Vec2 = { x: -72, z: 62 };
+  const pondPos: Vec2 = { x: 0, z: 0 };
+  const pondRadius = 4.4;
 
   const pads: InteractivePad[] = [
-    { id: 'fireworks', x: 0, z: -57, radius: 5.5, label: '🎆 Castle Fireworks!' },
-    { id: 'stable', x: -65, z: -4, radius: 5.5, label: '🥕 Visit Royal Stable' },
-    { id: 'bridge', x: 0, z: 61, radius: 6.5, label: '💦 Splash Brook & Bridge' },
+    { id: 'fireworks', x: 0, z: -69, radius: 5.8, label: '🎆 Castle Fireworks!' },
+    { id: 'stable', x: -72, z: 6, radius: 5.8, label: '🥕 Visit Royal Stable' },
+    { id: 'bridge', x: 0, z: 68, radius: 6.5, label: '💦 Splash Brook & Bridge' },
   ];
 
-  // Sparkling brook winding along the southern meadow
   const brookPoints: Vec2[] = [];
   for (let i = -5; i <= 5; i++) {
-    const bx = i * 11;
-    const bz = 61 + Math.sin(i * 0.65) * 4.5;
-    brookPoints.push({ x: bx, z: bz });
+    brookPoints.push({ x: i * 11, z: 68 + Math.sin(i * 0.65) * 4.0 });
   }
 
-  // 5. Animated hopping bunnies, baby unicorn foals & cheering royal friends!
+  // 6. Hopping Bunnies (also used for Cozy Bunny-Finding Quest!), Baby Foals & Royal Friends
   const critters: CritterFriend3D[] = [
-    { id: 1, homeX: 70, homeZ: 12, x: 70, z: 12, heading: 0.4, kind: 'foal', tint: 0, phase: 0.2, cheerTimer: 0 },
-    { id: 2, homeX: 75, homeZ: 20, x: 75, z: 20, heading: 2.1, kind: 'foal', tint: 1, phase: 1.5, cheerTimer: 0 },
-    { id: 3, homeX: 66, homeZ: 22, x: 66, z: 22, heading: 1.1, kind: 'bunny', tint: 0, phase: 0.6, cheerTimer: 0 },
-    { id: 4, homeX: 74, homeZ: 6, x: 74, z: 6, heading: 3.0, kind: 'bunny', tint: 1, phase: 2.3, cheerTimer: 0 },
-    { id: 5, homeX: 64, homeZ: 4, x: 64, z: 4, heading: 4.5, kind: 'bunny', tint: 2, phase: 3.1, cheerTimer: 0 },
-    { id: 6, homeX: -62, homeZ: 36, x: -62, z: 36, heading: 0.8, kind: 'bunny', tint: 3, phase: 4.0, cheerTimer: 0 },
-    { id: 7, homeX: -12, homeZ: -54, x: -12, z: -54, heading: 0.2, kind: 'princess', tint: 0, phase: 0.4, cheerTimer: 0 },
-    { id: 8, homeX: 12, homeZ: -54, x: 12, z: -54, heading: -0.2, kind: 'prince', tint: 1, phase: 1.2, cheerTimer: 0 },
-    { id: 9, homeX: -14, homeZ: 48, x: -14, z: 48, heading: 0.1, kind: 'princess', tint: 2, phase: 2.0, cheerTimer: 0 },
+    { id: 1, homeX: 80, homeZ: 24, x: 80, z: 24, heading: 0.4, kind: 'foal', tint: 0, phase: 0.2, cheerTimer: 0 },
+    { id: 2, homeX: 84, homeZ: 32, x: 84, z: 32, heading: 2.1, kind: 'foal', tint: 1, phase: 1.5, cheerTimer: 0 },
+    { id: 3, homeX: 74, homeZ: 34, x: 74, z: 34, heading: 1.1, kind: 'bunny', tint: 0, phase: 0.6, cheerTimer: 0, foundForQuest: false },
+    { id: 4, homeX: -54, homeZ: 68, x: -54, z: 68, heading: 3.0, kind: 'bunny', tint: 1, phase: 2.3, cheerTimer: 0, foundForQuest: false },
+    { id: 5, homeX: 46, homeZ: -74, x: 46, z: -74, heading: 4.5, kind: 'bunny', tint: 2, phase: 3.1, cheerTimer: 0, foundForQuest: false },
+    { id: 6, homeX: -60, homeZ: -62, x: -60, z: -62, heading: 0.8, kind: 'bunny', tint: 3, phase: 4.0, cheerTimer: 0, foundForQuest: false },
+    { id: 7, homeX: -12, homeZ: -68, x: -12, z: -68, heading: 0.2, kind: 'princess', tint: 0, phase: 0.4, cheerTimer: 0 },
+    { id: 8, homeX: 12, homeZ: -68, x: 12, z: -68, heading: -0.2, kind: 'prince', tint: 1, phase: 1.2, cheerTimer: 0 },
   ];
 
-  // 6. Outer-ring storybook trees (carefully kept OFF the track, arena, landmarks & pads!)
+  // 7. Rich outer & scenic storybook trees (guaranteed clear of spline track, arena & landmarks!)
   const trees: SceneryTree3D[] = [];
-  for (let i = 0; i < 64; i++) {
-    const angle = (i / 64) * Math.PI * 2 + (rng() - 0.5) * 0.08;
-    const radius = 72 + rng() * 20;
+  for (let i = 0; i < 84; i++) {
+    const angle = (i / 84) * Math.PI * 2 + (rng() - 0.5) * 0.08;
+    const radius = 32 + rng() * 60;
     const tx = Math.cos(angle) * radius;
     const tz = Math.sin(angle) * radius;
 
-    if (distanceToTrackCenter(tx, tz) < WORLD_3D.trackHalfWidth + 6) continue;
+    if (Math.hypot(tx, tz) < WORLD_3D.arenaRadius + 5) continue;
+    if (minDistanceToTrack(track, tx, tz) < track.halfWidth + 5.5) continue;
     if (Math.hypot(tx - castlePos.x, tz - castlePos.z) < 22) continue;
     if (Math.hypot(tx - stablePos.x, tz - stablePos.z) < 18) continue;
-    if (Math.hypot(tx - gazeboPos.x, tz - gazeboPos.z) < 14) continue;
-    if (Math.abs(tz - 61) < 10 && Math.abs(tx) < 55) continue;
+    if (Math.hypot(tx - gazeboPos.x, tz - gazeboPos.z) < 13) continue;
+    if (Math.abs(tz - 68) < 9 && Math.abs(tx) < 55) continue;
 
     trees.push({
       x: tx,
       z: tz,
-      scale: 0.85 + rng() * 0.55,
+      scale: 0.9 + rng() * 0.6,
       variant: Math.floor(rng() * 3),
     });
   }
 
   return {
     biomeId,
+    track,
     checkpoints,
     hurdles,
+    barrels,
     collectibles,
     critters,
     pads,
