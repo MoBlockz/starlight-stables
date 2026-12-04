@@ -14,6 +14,8 @@ import {
   getGroundTexture,
   getRoofShingleTexture,
   getSkyDomeTexture,
+  getStainedGlassTexture,
+  getStrawHayTexture,
   getTrackTexture,
   getWaterTexture,
   getWoodPlankTexture,
@@ -166,9 +168,12 @@ export function createWorldScene3D(
   const { hurdleGroups, hurdleBeacons } = buildHurdles3D(scene, sim.layout.hurdles, biome);
   const { barrelGroup, barrelHalos } = buildBarrels3D(scene, sim.layout.barrels);
 
-  // 6. 3D Collectibles & Critters
+  // 6. 3D Collectibles & Critters (with sculpted animated baby unicorn foals!)
   const collectibleMap = buildCollectibles3D(scene, sim.layout.collectibles);
-  const critterMap = buildCritters3D(scene, sim.layout.critters);
+  const { critterMap, critterFoalRigs, critterWaveArms } = buildCritters3D(
+    scene,
+    sim.layout.critters,
+  );
 
   // 7. Hero 3D Horse + Companion 3D Baby Unicorn Foal + 2 Friendly AI 3D Racers!
   let horseRig: HorseRig3D = createHorseRig3D(horseStyle, riderStyle, true);
@@ -480,7 +485,7 @@ export function createWorldScene3D(
         }
       }
 
-      // Animate critters
+      // Animate critters (including sculpted baby foal legs & waving royal arms!)
       for (const critter of currentSim.layout.critters) {
         const obj = critterMap.get(critter.id);
         if (!obj) continue;
@@ -488,11 +493,28 @@ export function createWorldScene3D(
         const walkHop =
           critter.kind === 'bunny'
             ? Math.abs(Math.sin(t * 5.2 + critter.phase)) * 0.55
-            : critter.kind === 'foal'
-              ? Math.abs(Math.sin(t * 6.5 + critter.phase)) * 0.22
-              : 0;
+            : 0;
         obj.position.set(critter.x, walkHop + cheerHop, critter.z);
         obj.rotation.y = critter.heading;
+
+        const foalCritterRig = critterFoalRigs.get(critter.id);
+        if (foalCritterRig) {
+          animateHorseRig3D(foalCritterRig, {
+            gaitPhase: t * 5.5 + critter.phase,
+            speed: critter.cheerTimer > 0 ? 12 : 4.2,
+            airborne: cheerHop > 0.15,
+            vy: 0,
+            time: t + critter.phase,
+            rainbowBoost: false,
+          });
+        }
+
+        const waveArm = critterWaveArms.get(critter.id);
+        if (waveArm) {
+          const waveSpeed = critter.cheerTimer > 0 ? 14 : 4.2;
+          const waveAmp = critter.cheerTimer > 0 ? 0.45 : 0.22;
+          waveArm.rotation.z = -2.3 + Math.sin(t * waveSpeed + critter.phase) * waveAmp;
+        }
       }
 
       // Update pooled 3D sparkle/firework/rainbow particles
@@ -592,6 +614,8 @@ export function createWorldScene3D(
       horseRig.dispose();
       foalRig.dispose();
       aiRigs.forEach(({ rig }) => rig.dispose());
+      for (const rig of critterFoalRigs.values()) rig.dispose();
+      critterFoalRigs.clear();
       for (const entry of remoteRigs.values()) {
         entry.rig.dispose();
         entry.badge.material.map?.dispose();
@@ -1002,6 +1026,89 @@ function buildArenaFenceAndGates(scene: THREE.Scene, biome: BiomeDefinition): TH
   return g;
 }
 
+/** Crisp beveled 5-pointed 3D star geometry (replaces primitive octahedron diamonds!) */
+function createExtrudedStarGeometry(outerR = 0.5, innerR = 0.23, depth = 0.16): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const a = (i * Math.PI) / 5 + Math.PI / 2;
+    const sx = Math.cos(a) * r;
+    const sy = Math.sin(a) * r;
+    if (i === 0) shape.moveTo(sx, sy);
+    else shape.lineTo(sx, sy);
+  }
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: depth * 0.28,
+    bevelSize: outerR * 0.08,
+    bevelSegments: 2,
+  });
+  geo.center();
+  return geo;
+}
+
+/** Plump beveled storybook 3D heart geometry */
+function createExtrudedHeartGeometry(scale = 0.42, depth = 0.16): THREE.ExtrudeGeometry {
+  const s = scale;
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -s * 0.92);
+  shape.bezierCurveTo(s * 0.15, -s * 0.72, s * 1.15, -s * 0.05, s * 1.02, s * 0.52);
+  shape.bezierCurveTo(s * 0.92, s * 1.05, s * 0.22, s * 1.05, 0, s * 0.54);
+  shape.bezierCurveTo(-s * 0.22, s * 1.05, -s * 0.92, s * 1.05, -s * 1.02, s * 0.52);
+  shape.bezierCurveTo(-s * 1.15, -s * 0.05, -s * 0.15, -s * 0.72, 0, -s * 0.92);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: depth * 0.34,
+    bevelSize: s * 0.1,
+    bevelSegments: 3,
+  });
+  geo.center();
+  return geo;
+}
+
+/** Arched stained-glass window module for castles and barns */
+function createArchedWindow3D(
+  width: number,
+  height: number,
+  frameMat: THREE.Material,
+  glassMat: THREE.Material,
+): THREE.Group {
+  const wg = new THREE.Group();
+  const archR = width * 0.5;
+  const rectH = Math.max(0.2, height - archR);
+
+  // Outer pearl stone frame
+  const outerShape = new THREE.Shape();
+  const fw = width * 0.5 + 0.18;
+  outerShape.moveTo(-fw, -rectH * 0.5);
+  outerShape.lineTo(fw, -rectH * 0.5);
+  outerShape.lineTo(fw, rectH * 0.5);
+  outerShape.absarc(0, rectH * 0.5, fw, 0, Math.PI, false);
+  outerShape.closePath();
+
+  const frame = new THREE.Mesh(
+    new THREE.ExtrudeGeometry(outerShape, { depth: 0.28, bevelEnabled: false }),
+    frameMat,
+  );
+  frame.position.set(0, 0, -0.08);
+  wg.add(frame);
+
+  // Glowing stained-glass pane
+  const pane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), glassMat);
+  pane.position.set(0, archR * 0.28, 0.22);
+  wg.add(pane);
+
+  // Pearl window sill
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(width + 0.6, 0.22, 0.45), frameMat);
+  sill.position.set(0, -rectH * 0.5 - 0.08, 0.14);
+  wg.add(sill);
+
+  return wg;
+}
+
 function buildBarrels3D(
   scene: THREE.Scene,
   barrels: readonly BarrelTarget[],
@@ -1009,6 +1116,7 @@ function buildBarrels3D(
   const group = new THREE.Group();
   const halos: THREE.Mesh[] = [];
   const stripeMat = stdMat(PALETTE.pearl);
+  const starGeo = createExtrudedStarGeometry(0.42, 0.2, 0.14);
 
   for (const b of barrels) {
     const bg = new THREE.Group();
@@ -1027,10 +1135,10 @@ function buildBarrels3D(
     bg.add(band);
 
     const starTop = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.38, 0),
+      starGeo,
       stdMat(PALETTE.goldBright, { emissive: PALETTE.gold, emissiveIntensity: 0.55 }),
     );
-    starTop.position.set(0, 2.35, 0);
+    starTop.position.set(0, 2.4, 0);
     bg.add(starTop);
 
     const halo = new THREE.Mesh(
@@ -1061,16 +1169,25 @@ function buildDetailedCastle3D(
   const roofTex = getRoofShingleTexture(biome.castleRoof);
   const wallMat = stdMat(biome.castleColor, { map: stoneTex, roughness: 0.65 });
   const roofMat = stdMat(biome.castleRoof, { map: roofTex, roughness: 0.46 });
+  const pearlMat = stdMat(PALETTE.pearl, { roughness: 0.45 });
   const goldMat = stdMat(PALETTE.goldBright, {
-    roughness: 0.28,
-    metalness: 0.4,
+    roughness: 0.26,
+    metalness: 0.45,
     emissive: PALETTE.gold,
-    emissiveIntensity: 0.28,
+    emissiveIntensity: 0.3,
   });
-  const winMat = stdMat(PALETTE.cottonPink, {
+  const glassMat = new THREE.MeshStandardMaterial({
+    map: getStainedGlassTexture(),
+    emissive: new THREE.Color(PALETTE.cottonPink),
+    emissiveIntensity: 0.32,
+    roughness: 0.22,
+  });
+  const flagMat = stdMat(PALETTE.rosePink, {
     emissive: PALETTE.rosePink,
-    emissiveIntensity: 0.5,
+    emissiveIntensity: 0.2,
+    side: THREE.DoubleSide,
   });
+  const starFinialGeo = createExtrudedStarGeometry(1.05, 0.48, 0.26);
 
   const keep = new THREE.Mesh(new THREE.BoxGeometry(19, 13.5, 14), wallMat);
   keep.position.set(0, 6.75, 0);
@@ -1078,24 +1195,54 @@ function buildDetailedCastle3D(
   keep.receiveShadow = true;
   g.add(keep);
 
-  // Castle battlements across roof rim
+  // Castle battlements across front & back roof parapet
   for (let bx = -8; bx <= 8; bx += 3.2) {
-    const merlon = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.5, 1.4), wallMat);
-    merlon.position.set(bx, 14.2, 6.6);
-    g.add(merlon);
+    for (const bz of [6.6, -6.6]) {
+      const merlon = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.5, 1.4), wallMat);
+      merlon.position.set(bx, 14.2, bz);
+      g.add(merlon);
+    }
   }
 
-  // Glowing Royal Arched Gate + Stained Glass Windows
-  const gate = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.3, 1.1, 16), goldMat);
-  gate.rotation.x = Math.PI * 0.5;
-  gate.position.set(0, 3.5, 6.8);
-  g.add(gate);
+  // Royal Arched Entrance Portal (gold surround + recessed deep purple oak doors + twin glowing lanterns)
+  const gateFrame = createArchedWindow3D(
+    5.4,
+    6.4,
+    goldMat,
+    stdMat(PALETTE.purpleRoyal, {
+      map: getWoodPlankTexture(PALETTE.purpleRoyal),
+      roughness: 0.6,
+    }),
+  );
+  gateFrame.position.set(0, 2.4, 7.02);
+  g.add(gateFrame);
 
-  for (const wx of [-5.5, 5.5]) {
-    const win = new THREE.Mesh(new THREE.BoxGeometry(2.1, 3.2, 0.4), winMat);
-    win.position.set(wx, 8.8, 7.0);
+  for (const lx of [-3.6, 3.6]) {
+    const lanternPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 2.6, 8), goldMat);
+    lanternPost.position.set(lx, 1.3, 7.6);
+    g.add(lanternPost);
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.45, 12, 10),
+      stdMat(PALETTE.goldBright, { emissive: PALETTE.goldBright, emissiveIntensity: 0.85 }),
+    );
+    orb.position.set(lx, 2.9, 7.6);
+    g.add(orb);
+  }
+
+  // Arched leaded stained-glass windows across the castle facade
+  for (const wx of [-6.0, 0, 6.0]) {
+    const win = createArchedWindow3D(2.2, 3.4, pearlMat, glassMat);
+    win.position.set(wx, wx === 0 ? 9.6 : 8.6, 7.05);
     g.add(win);
   }
+
+  // Pennant flag shape for spire tops
+  const flagShape = new THREE.Shape();
+  flagShape.moveTo(0, 0.55);
+  flagShape.lineTo(2.4, 0.12);
+  flagShape.lineTo(0, -0.55);
+  flagShape.closePath();
+  const flagGeo = new THREE.ShapeGeometry(flagShape);
 
   const spires: [number, number, number, number][] = [
     [-10, -7, 2.8, 18],
@@ -1110,6 +1257,12 @@ function buildDetailedCastle3D(
     tower.castShadow = true;
     g.add(tower);
 
+    // Decorative gold turret band
+    const band = new THREE.Mesh(new THREE.TorusGeometry(rad * 0.95, 0.22, 8, 20), goldMat);
+    band.rotation.x = Math.PI * 0.5;
+    band.position.set(sx, h - 0.3, sz);
+    g.add(band);
+
     const roof =
       biome.id === 'sunset'
         ? new THREE.Mesh(new THREE.SphereGeometry(rad * 1.18, 16, 12), roofMat)
@@ -1118,8 +1271,17 @@ function buildDetailedCastle3D(
     roof.castShadow = true;
     g.add(roof);
 
-    const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), goldMat);
-    finial.position.set(sx, h + (biome.id === 'sunset' ? 5.8 : 7.4), sz);
+    const tipY = h + (biome.id === 'sunset' ? 5.8 : 7.5);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.4, 6), goldMat);
+    pole.position.set(sx, tipY + 0.6, sz);
+    g.add(pole);
+
+    const flag = new THREE.Mesh(flagGeo, flagMat);
+    flag.position.set(sx + 0.08, tipY + 1.1, sz);
+    g.add(flag);
+
+    const finial = new THREE.Mesh(starFinialGeo, goldMat);
+    finial.position.set(sx, tipY + 2.0, sz);
     g.add(finial);
   }
 
@@ -1135,10 +1297,22 @@ function buildDetailedBarn3D(scene: THREE.Scene, x: number, z: number) {
     map: getWoodPlankTexture(PALETTE.woodBlossom),
     roughness: 0.72,
   });
-  const trimMat = stdMat(PALETTE.pearl, { roughness: 0.52 });
+  const trimMat = stdMat(PALETTE.pearl, { roughness: 0.5 });
   const roofMat = stdMat(PALETTE.purpleRoyal, {
     map: getRoofShingleTexture(PALETTE.purpleRoyal),
-    roughness: 0.5,
+    roughness: 0.48,
+  });
+  const goldMat = stdMat(PALETTE.goldBright, {
+    emissive: PALETTE.gold,
+    emissiveIntensity: 0.3,
+    metalness: 0.4,
+    roughness: 0.28,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    map: getStainedGlassTexture(),
+    emissive: new THREE.Color('#FFF3D4'),
+    emissiveIntensity: 0.28,
+    roughness: 0.25,
   });
 
   const body = new THREE.Mesh(new THREE.BoxGeometry(14, 7.6, 11), wallMat);
@@ -1147,6 +1321,18 @@ function buildDetailedBarn3D(scene: THREE.Scene, x: number, z: number) {
   body.receiveShadow = true;
   g.add(body);
 
+  // White corner trim posts
+  for (const [cx, cz] of [
+    [-7.02, 5.52],
+    [7.02, 5.52],
+    [-7.02, -5.52],
+    [7.02, -5.52],
+  ]) {
+    const corner = new THREE.Mesh(new THREE.BoxGeometry(0.48, 7.7, 0.48), trimMat);
+    corner.position.set(cx, 3.85, cz);
+    g.add(corner);
+  }
+
   const roof = new THREE.Mesh(new THREE.ConeGeometry(11.0, 6.4, 4), roofMat);
   roof.rotation.y = Math.PI * 0.25;
   roof.scale.set(1.25, 1, 1.0);
@@ -1154,21 +1340,45 @@ function buildDetailedBarn3D(scene: THREE.Scene, x: number, z: number) {
   roof.castShadow = true;
   g.add(roof);
 
+  // Cozy sunlit barn double doorway with pearl X-bracing & gold pediment star
   const doorArch = new THREE.Mesh(
-    new THREE.BoxGeometry(4.6, 5.4, 0.6),
+    new THREE.BoxGeometry(4.6, 5.2, 0.5),
     stdMat(PALETTE.purpleDeep, { emissive: PALETTE.goldBright, emissiveIntensity: 0.24 }),
   );
-  doorArch.position.set(0, 2.7, 5.4);
+  doorArch.position.set(0, 2.6, 5.42);
   g.add(doorArch);
 
-  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.65, 0.9), trimMat);
-  doorFrame.position.set(0, 5.5, 5.4);
-  g.add(doorFrame);
+  const doorFrameTop = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.55, 0.8), trimMat);
+  doorFrameTop.position.set(0, 5.4, 5.45);
+  g.add(doorFrameTop);
 
-  const hayMat = stdMat('#F7DA8C', { roughness: 0.85 });
-  for (const hx of [-4.6, 4.6]) {
-    const hay = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 1.5), hayMat);
-    hay.position.set(hx, 0.7, 6.4);
+  for (const dx of [-2.45, 2.45]) {
+    const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.4, 0.75), trimMat);
+    jamb.position.set(dx, 2.7, 5.45);
+    g.add(jamb);
+  }
+
+  const emblemStar = new THREE.Mesh(createExtrudedStarGeometry(0.75, 0.34, 0.2), goldMat);
+  emblemStar.position.set(0, 6.45, 5.65);
+  g.add(emblemStar);
+
+  // Twin arched stained-glass barn windows beside the entrance
+  for (const wx of [-4.6, 4.6]) {
+    const bWin = createArchedWindow3D(1.85, 2.4, trimMat, glassMat);
+    bWin.position.set(wx, 4.3, 5.52);
+    g.add(bWin);
+  }
+
+  // Woven golden straw hay bales stacked outside the barn
+  const hayMat = stdMat('#F5D57A', { map: getStrawHayTexture(), roughness: 0.88 });
+  for (const [hx, hy, hz, ry] of [
+    [-4.8, 0.72, 6.65, 0.14],
+    [-4.6, 2.02, 6.55, -0.1],
+    [4.8, 0.72, 6.65, -0.18],
+  ]) {
+    const hay = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.35, 1.5), hayMat);
+    hay.position.set(hx, hy, hz);
+    hay.rotation.y = ry;
     hay.castShadow = true;
     g.add(hay);
   }
@@ -1327,7 +1537,10 @@ function buildCheckpointsAndArch(
       topArch.position.set(0, 8.8, 0);
       arch.add(topArch);
 
-      const crownStar = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 0), goldMat);
+      const crownStar = new THREE.Mesh(
+        createExtrudedStarGeometry(1.3, 0.58, 0.28),
+        goldMat,
+      );
       crownStar.position.set(0, 16.4, 0);
       arch.add(crownStar);
 
@@ -1447,7 +1660,7 @@ function buildHurdles3D(
 
     if (h.orderIndex !== undefined) {
       const beacon = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.75, 0),
+        createExtrudedStarGeometry(0.85, 0.38, 0.22),
         stdMat(PALETTE.goldBright, { emissive: PALETTE.gold, emissiveIntensity: 0.75 }),
       );
       const baseY = h.y + h.height + 3.2;
@@ -1466,38 +1679,99 @@ function buildCollectibles3D(
   collectibles: readonly WorldCollectible3D[],
 ): Map<number, THREE.Object3D> {
   const map = new Map<number, THREE.Object3D>();
-  const starMat = stdMat(PALETTE.goldBright, { emissive: PALETTE.gold, emissiveIntensity: 0.55 });
-  const carrotMat = stdMat('#FF9E64', { emissive: '#FF9E64', emissiveIntensity: 0.22 });
-  const leafMat = stdMat(PALETTE.mintGrass);
-  const appleMat = stdMat('#F56E92', { emissive: '#F279B8', emissiveIntensity: 0.22 });
-  const heartMat = stdMat(PALETTE.rosePink, { emissive: PALETTE.rosePink, emissiveIntensity: 0.45 });
+  const starGeo = createExtrudedStarGeometry(0.54, 0.25, 0.18);
+  const heartGeo = createExtrudedHeartGeometry(0.42, 0.16);
+  const starMat = stdMat(PALETTE.goldBright, {
+    emissive: PALETTE.gold,
+    emissiveIntensity: 0.55,
+    metalness: 0.35,
+    roughness: 0.25,
+  });
+  const carrotMat = stdMat('#FF9E64', { emissive: '#FF9E64', emissiveIntensity: 0.18, roughness: 0.45 });
+  const ridgeMat = stdMat('#E87D3E', { roughness: 0.55 });
+  const leafMat = stdMat(PALETTE.mintGrass, { roughness: 0.48 });
+  const stemMat = stdMat(PALETTE.woodBark, { roughness: 0.72 });
+  const appleMat = stdMat('#F56E92', {
+    emissive: '#F279B8',
+    emissiveIntensity: 0.18,
+    roughness: 0.24,
+  });
+  const highlightMat = stdMat('#FFF5FA', { roughness: 0.15 });
+  const heartMat = stdMat(PALETTE.rosePink, {
+    emissive: PALETTE.rosePink,
+    emissiveIntensity: 0.45,
+    roughness: 0.28,
+  });
+
+  // Sculpted carrot lathe profile (smooth tapered root with rounded shoulder)
+  const carrotPts = [
+    new THREE.Vector2(0.01, -0.52),
+    new THREE.Vector2(0.08, -0.35),
+    new THREE.Vector2(0.16, -0.05),
+    new THREE.Vector2(0.24, 0.25),
+    new THREE.Vector2(0.25, 0.42),
+    new THREE.Vector2(0.14, 0.5),
+    new THREE.Vector2(0.0, 0.51),
+  ];
+  const carrotGeo = new THREE.LatheGeometry(carrotPts, 12);
 
   for (const c of collectibles) {
     let obj: THREE.Object3D;
     if (c.kind === 'carrot') {
       const g = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.95, 8), carrotMat);
-      body.rotation.x = Math.PI;
-      body.rotation.z = 0.35;
-      g.add(body);
-      const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.22, 7, 7), leafMat);
-      tuft.position.set(0.18, 0.48, 0);
-      g.add(tuft);
+      const root = new THREE.Group();
+      root.rotation.z = -0.35;
+      const body = new THREE.Mesh(carrotGeo, carrotMat);
+      root.add(body);
+      // Subtle horizontal carrot ridges
+      for (const ry of [-0.12, 0.08, 0.26]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.16 + ry * 0.28, 0.02, 6, 12), ridgeMat);
+        ring.rotation.x = Math.PI * 0.5;
+        ring.position.y = ry;
+        root.add(ring);
+      }
+      // 3-leaf leafy green crown
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const leaf = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.24, 5, 8), leafMat);
+        leaf.position.set(Math.cos(a) * 0.1, 0.62, Math.sin(a) * 0.1);
+        leaf.rotation.z = -Math.cos(a) * 0.45;
+        leaf.rotation.x = Math.sin(a) * 0.45;
+        root.add(leaf);
+      }
+      g.add(root);
       obj = g;
     } else if (c.kind === 'apple') {
       const g = new THREE.Group();
-      const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 10), appleMat);
+      const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), appleMat);
+      fruit.scale.set(1.06, 0.94, 1.04);
       g.add(fruit);
-      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 6), leafMat);
-      leaf.scale.set(1.5, 0.5, 0.8);
-      leaf.position.set(0.18, 0.44, 0);
-      g.add(leaf);
+      // Cute glossy highlight cheek
+      const shine = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), highlightMat);
+      shine.scale.set(0.7, 1.3, 0.5);
+      shine.position.set(-0.18, 0.16, 0.34);
+      g.add(shine);
+      // Curved wooden stem
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.26, 6), stemMat);
+      stem.position.set(0.02, 0.46, 0);
+      stem.rotation.z = -0.18;
+      g.add(stem);
+      // Twin crisp mint leaves
+      for (const [lx, rz] of [
+        [0.18, -0.55],
+        [-0.14, 0.65],
+      ]) {
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), leafMat);
+        leaf.scale.set(1.55, 0.42, 0.78);
+        leaf.position.set(lx, 0.47, 0.04);
+        leaf.rotation.z = rz;
+        g.add(leaf);
+      }
       obj = g;
     } else if (c.kind === 'heart') {
-      obj = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 1), heartMat);
-      obj.scale.set(1.1, 1.0, 0.55);
+      obj = new THREE.Mesh(heartGeo, heartMat);
     } else {
-      obj = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), starMat);
+      obj = new THREE.Mesh(starGeo, starMat);
     }
 
     obj.position.set(c.x, c.y, c.z);
@@ -1510,10 +1784,29 @@ function buildCollectibles3D(
 function buildCritters3D(
   scene: THREE.Scene,
   critters: readonly CritterFriend3D[],
-): Map<number, THREE.Object3D> {
-  const map = new Map<number, THREE.Object3D>();
-  const eyeMat = stdMat(PALETTE.eyeDark);
-  const goldMat = stdMat(PALETTE.goldBright, { emissive: PALETTE.gold, emissiveIntensity: 0.3 });
+): {
+  critterMap: Map<number, THREE.Object3D>;
+  critterFoalRigs: Map<number, HorseRig3D>;
+  critterWaveArms: Map<number, THREE.Object3D>;
+} {
+  const critterMap = new Map<number, THREE.Object3D>();
+  const critterFoalRigs = new Map<number, HorseRig3D>();
+  const critterWaveArms = new Map<number, THREE.Object3D>();
+
+  const eyeMat = stdMat(PALETTE.eyeDark, { roughness: 0.12 });
+  const glintMat = stdMat('#FFFFFF', { emissive: '#FFFFFF', emissiveIntensity: 0.6 });
+  const blushMat = stdMat(PALETTE.blushPink, { roughness: 0.6 });
+  const innerEarMat = stdMat(PALETTE.cottonPink, { roughness: 0.65 });
+  const whiteFluffMat = stdMat('#FFFDFE', { roughness: 0.78 });
+  const goldMat = stdMat(PALETTE.goldBright, {
+    emissive: PALETTE.gold,
+    emissiveIntensity: 0.32,
+    metalness: 0.4,
+    roughness: 0.28,
+  });
+
+  const foalHorseIds = ['starlight', 'blossom', 'clover', 'moonbeam'] as const;
+  const foalManeIds = ['rainbow', 'cottonPink', 'pearl', 'golden'] as const;
 
   for (const c of critters) {
     const g = new THREE.Group();
@@ -1521,70 +1814,198 @@ function buildCritters3D(
       const coat = [PALETTE.pearl, PALETTE.blushPink, PALETTE.lavenderSoft, PALETTE.peachCream][
         c.tint % 4
       ];
-      const m = stdMat(coat);
-      const body = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), m);
-      body.position.set(0, 0.55, 0);
+      const m = stdMat(coat, { roughness: 0.65 });
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.54, 14, 12), m);
+      body.scale.set(0.95, 1.05, 1.15);
+      body.position.set(0, 0.52, 0);
       body.castShadow = true;
       g.add(body);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), m);
-      head.position.set(0, 1.05, 0.34);
-      g.add(head);
+
+      // Cute white belly & fluffy cottontail pom-pom
+      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), whiteFluffMat);
+      belly.position.set(0, 0.48, 0.24);
+      g.add(belly);
+
+      const cottonTail = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), whiteFluffMat);
+      cottonTail.position.set(0, 0.44, -0.58);
+      g.add(cottonTail);
+
+      // Little tucked bunny paws
       for (const side of [-1, 1]) {
-        const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.45, 6, 8), m);
-        ear.position.set(side * 0.18, 1.55, 0.25);
+        const paw = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), whiteFluffMat);
+        paw.scale.set(0.85, 0.6, 1.3);
+        paw.position.set(side * 0.28, 0.14, 0.25);
+        g.add(paw);
+      }
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), m);
+      head.scale.set(1.04, 0.96, 1.02);
+      head.position.set(0, 1.06, 0.32);
+      g.add(head);
+
+      // Pink button nose
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), innerEarMat);
+      nose.scale.set(1.2, 0.85, 0.85);
+      nose.position.set(0, 1.01, 0.74);
+      g.add(nose);
+
+      for (const side of [-1, 1]) {
+        // Outer ear + pastel pink inner ear
+        const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.48, 6, 10), m);
+        ear.position.set(side * 0.18, 1.62, 0.24);
+        ear.rotation.z = -side * 0.12;
         g.add(ear);
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), eyeMat);
-        eye.position.set(side * 0.16, 1.12, 0.72);
+
+        const innerEar = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.36, 5, 8), innerEarMat);
+        innerEar.position.set(side * 0.18, 1.61, 0.31);
+        innerEar.rotation.z = -side * 0.12;
+        g.add(innerEar);
+
+        // Sparkling anime eye + white catchlight + rosy blush
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), eyeMat);
+        eye.position.set(side * 0.17, 1.12, 0.69);
         g.add(eye);
+
+        const glint = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 6), glintMat);
+        glint.position.set(side * 0.17 + 0.02, 1.15, 0.75);
+        g.add(glint);
+
+        const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), blushMat);
+        cheek.scale.set(1.25, 0.75, 0.5);
+        cheek.position.set(side * 0.27, 0.98, 0.64);
+        g.add(cheek);
       }
     } else if (c.kind === 'foal') {
-      const coat = [PALETTE.lavender, PALETTE.cottonPink][c.tint % 2];
-      const m = stdMat(coat);
-      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.65, 8, 10), m);
-      body.rotation.x = Math.PI * 0.5;
-      body.position.set(0, 0.92, 0);
-      body.castShadow = true;
-      g.add(body);
-      for (const [lx, lz] of [
-        [0.2, 0.35],
-        [-0.2, 0.35],
-        [0.2, -0.35],
-        [-0.2, -0.35],
-      ]) {
-        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.55, 5, 8), m);
-        leg.position.set(lx, 0.42, lz);
-        g.add(leg);
-      }
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), m);
-      head.position.set(0, 1.48, 0.52);
-      g.add(head);
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.34, 8), goldMat);
-      horn.position.set(0, 1.82, 0.66);
-      horn.rotation.x = 0.45;
-      g.add(horn);
-    } else {
-      const isPrincess = c.kind === 'princess';
-      const robe = new THREE.Mesh(
-        new THREE.ConeGeometry(0.55, 1.5, 12),
-        stdMat(isPrincess ? PALETTE.rosePink : PALETTE.purpleRoyal),
+      // Real sculpted & animated 3D Baby Unicorn Foal (no primitive capsule limbs!)
+      const foalRig = createBabyFoalRig3D(
+        {
+          horseId: foalHorseIds[c.tint % foalHorseIds.length],
+          maneId: foalManeIds[c.tint % foalManeIds.length],
+          tackId: 'princessPink',
+          accessoryId: 'unicornHorn',
+        },
+        { outfitId: 'princess', skinId: 'light', hairId: 'golden' },
       );
-      robe.position.set(0, 0.75, 0);
-      robe.castShadow = true;
-      g.add(robe);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), stdMat(PALETTE.skinLight));
-      head.position.set(0, 1.75, 0);
+      foalRig.root.scale.setScalar(1.05);
+      g.add(foalRig.root);
+      critterFoalRigs.set(c.id, foalRig);
+    } else {
+      // Sculpted cheering Princess & Prince Royal Villagers with hair, arms & crowns!
+      const isPrincess = c.kind === 'princess';
+      const primaryColor = isPrincess
+        ? c.tint % 2 === 0
+          ? PALETTE.rosePink
+          : PALETTE.cottonPink
+        : c.tint % 2 === 0
+          ? PALETTE.purpleRoyal
+          : PALETTE.skyPastel;
+      const trimColor = isPrincess ? PALETTE.blushPink : PALETTE.lavenderSoft;
+      const hairColor = [PALETTE.goldBright, '#8C584C', PALETTE.rosePink, PALETTE.purpleBright][
+        c.tint % 4
+      ];
+      const gownMat = stdMat(primaryColor, { roughness: 0.48 });
+      const trimMat = stdMat(trimColor, { roughness: 0.52 });
+      const skinMat = stdMat(PALETTE.skinLight, { roughness: 0.6 });
+      const hairMat = stdMat(hairColor, { roughness: 0.45 });
+
+      // Layered pleated skirt / tunic + bodice + golden sash
+      const skirt = new THREE.Mesh(
+        new THREE.ConeGeometry(isPrincess ? 0.64 : 0.48, 1.15, 16),
+        gownMat,
+      );
+      skirt.position.set(0, 0.58, 0);
+      skirt.castShadow = true;
+      g.add(skirt);
+
+      const ruffle = new THREE.Mesh(
+        new THREE.TorusGeometry(isPrincess ? 0.6 : 0.45, 0.08, 8, 18),
+        trimMat,
+      );
+      ruffle.rotation.x = Math.PI * 0.5;
+      ruffle.position.set(0, 0.14, 0);
+      g.add(ruffle);
+
+      const bodice = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.58, 14), gownMat);
+      bodice.position.set(0, 1.32, 0);
+      bodice.castShadow = true;
+      g.add(bodice);
+
+      const belt = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.055, 8, 16), goldMat);
+      belt.rotation.x = Math.PI * 0.5;
+      belt.position.set(0, 1.08, 0);
+      g.add(belt);
+
+      // Head + smiling eyes + blush + sculpted hair + crown!
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 14, 12), skinMat);
+      head.position.set(0, 1.88, 0);
       g.add(head);
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.18, 8), goldMat);
-      crown.position.set(0, 2.12, 0);
-      g.add(crown);
+
+      const hairCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.355, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+        hairMat,
+      );
+      hairCap.position.set(0, 1.92, -0.02);
+      g.add(hairCap);
+
+      if (isPrincess) {
+        // Flowing princess hair back curls
+        const backHair = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.42, 6, 10), hairMat);
+        backHair.position.set(0, 1.56, -0.22);
+        backHair.rotation.x = 0.2;
+        g.add(backHair);
+      }
+
+      for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), eyeMat);
+        eye.position.set(side * 0.12, 1.9, 0.29);
+        g.add(eye);
+
+        const glint = new THREE.Mesh(new THREE.SphereGeometry(0.02, 6, 6), glintMat);
+        glint.position.set(side * 0.12 + 0.015, 1.92, 0.335);
+        g.add(glint);
+
+        const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), blushMat);
+        cheek.scale.set(1.2, 0.75, 0.5);
+        cheek.position.set(side * 0.19, 1.8, 0.27);
+        g.add(cheek);
+      }
+
+      // Resting left arm + animated cheering/waving right arm!
+      const leftArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.42, 6, 8), gownMat);
+      leftArm.position.set(-0.36, 1.32, 0.06);
+      leftArm.rotation.z = 0.35;
+      g.add(leftArm);
+
+      const wavePivot = new THREE.Group();
+      wavePivot.position.set(0.32, 1.5, 0.04);
+      const rightArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.44, 6, 8), gownMat);
+      rightArm.position.set(0, -0.22, 0);
+      wavePivot.add(rightArm);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), skinMat);
+      hand.position.set(0, -0.46, 0);
+      wavePivot.add(hand);
+      wavePivot.rotation.z = -2.3;
+      g.add(wavePivot);
+      critterWaveArms.set(c.id, wavePivot);
+
+      // Royal Golden Crown with gem points
+      const crownBase = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.16, 10), goldMat);
+      crownBase.position.set(0, 2.24, 0);
+      g.add(crownBase);
+      for (let p = 0; p < 5; p++) {
+        const pa = (p / 5) * Math.PI * 2;
+        const point = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.16, 5), goldMat);
+        point.position.set(Math.cos(pa) * 0.18, 2.38, Math.sin(pa) * 0.18);
+        g.add(point);
+      }
     }
 
     g.position.set(c.x, 0, c.z);
     scene.add(g);
-    map.set(c.id, g);
+    critterMap.set(c.id, g);
   }
 
-  return map;
+  return { critterMap, critterFoalRigs, critterWaveArms };
 }
 
 /** Lush multi-cluster shaded storybook trees (no plain single spheres!) */

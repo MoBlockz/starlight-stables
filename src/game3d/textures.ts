@@ -315,54 +315,306 @@ export function getWaterTexture(): THREE.CanvasTexture {
   return finalizeTexture(key, canvas, 3, 3);
 }
 
-/** Quilted royal saddle blanket texture with embroidered gold border & hearts */
+/** Quilted royal saddle blanket texture with embroidered gold border & un-stretched stars */
 export function getSaddleBlanketTexture(blanketColor: string, trimColor: string): THREE.CanvasTexture {
-  const key = `blanket-${blanketColor}-${trimColor}`;
+  const key = `blanket-v2-${blanketColor}-${trimColor}`;
   const cached = textureCache.get(key);
   if (cached) return cached;
 
-  const size = 256;
-  const [canvas, ctx] = makeCanvas(size, size);
+  const w = 512;
+  const h = 256;
+  const [canvas, ctx] = makeCanvas(w, h);
   ctx.fillStyle = blanketColor;
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, w, h);
 
-  // Diagonal quilted diamond stitching
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  // Subtle velvet sheen gradient
+  const sheen = ctx.createLinearGradient(0, 0, 0, h);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.14)');
+  sheen.addColorStop(0.5, 'rgba(255,255,255,0)');
+  sheen.addColorStop(1, 'rgba(45,27,64,0.16)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, w, h);
+
+  // Fine diagonal quilted diamond stitching
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)';
   ctx.lineWidth = 2;
   const step = 28;
-  for (let i = -size; i < size * 2; i += step) {
+  for (let i = -h; i < w + h; i += step) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
-    ctx.lineTo(i + size, size);
-    ctx.moveTo(i + size, 0);
-    ctx.lineTo(i, size);
+    ctx.lineTo(i + h, h);
+    ctx.moveTo(i + h, 0);
+    ctx.lineTo(i, h);
     ctx.stroke();
   }
 
-  // Rich golden double trim along borders
+  // Ornate double golden border trim (clean, well-proportioned!)
   ctx.fillStyle = trimColor;
-  ctx.fillRect(0, 10, size, 12);
-  ctx.fillRect(0, size - 22, size, 12);
-  ctx.fillRect(10, 0, 10, size);
-  ctx.fillRect(size - 20, 0, 10, size);
+  ctx.fillRect(0, 12, w, 10);
+  ctx.fillRect(0, h - 22, w, 10);
+  ctx.fillRect(14, 0, 10, h);
+  ctx.fillRect(w - 24, 0, 10, h);
 
-  // Cute embroidered star emblem
-  ctx.fillStyle = trimColor;
-  for (const cx of [size * 0.25, size * 0.75]) {
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.fillRect(0, 25, w, 3);
+  ctx.fillRect(0, h - 28, w, 3);
+
+  // Crisp symmetric embroidered stars on both sides of the saddle pad
+  const drawEmbroideredStar = (cx: number, cy: number, outerR: number) => {
+    ctx.fillStyle = trimColor;
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {
-      const r = i % 2 === 0 ? 18 : 8;
+      const r = i % 2 === 0 ? outerR : outerR * 0.44;
       const a = (i * Math.PI) / 5 - Math.PI / 2;
       const px = cx + Math.cos(a) * r;
-      const py = size * 0.5 + Math.sin(a) * r;
+      const py = cy + Math.sin(a) * r;
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
     ctx.fill();
+  };
+
+  drawEmbroideredStar(w * 0.22, h * 0.52, 22);
+  drawEmbroideredStar(w * 0.78, h * 0.52, 22);
+  drawEmbroideredStar(w * 0.22, h * 0.26, 9);
+  drawEmbroideredStar(w * 0.78, h * 0.26, 9);
+
+  return finalizeTexture(key, canvas, 1, 1);
+}
+
+/** Golden woven straw texture for cozy barn hay bales (with rose-pink twine bands!) */
+export function getStrawHayTexture(): THREE.CanvasTexture {
+  const key = 'straw-hay-v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size, size);
+  const rng = createRng(9911);
+
+  ctx.fillStyle = '#F5D57A';
+  ctx.fillRect(0, 0, size, size);
+
+  // Layered criss-crossing golden straw stalks
+  const cols = ['#FFE89E', '#E8BD5A', '#F9DF8B', '#D9A744', '#FFF2BF'];
+  for (let i = 0; i < 260; i++) {
+    ctx.strokeStyle = cols[i % cols.length];
+    ctx.lineWidth = 2 + rng() * 3.5;
+    const x = rng() * size;
+    const y = rng() * size;
+    const len = 24 + rng() * 48;
+    const angle = (rng() - 0.5) * 0.35;
+    ctx.beginPath();
+    ctx.moveTo(x - Math.cos(angle) * len * 0.5, y - Math.sin(angle) * len * 0.5);
+    ctx.lineTo(x + Math.cos(angle) * len * 0.5, y + Math.sin(angle) * len * 0.5);
+    ctx.stroke();
+  }
+
+  // Twin cute pastel rose-pink bale twine ribbons!
+  for (const rx of [size * 0.26, size * 0.74]) {
+    ctx.fillStyle = PALETTE.rosePink;
+    ctx.fillRect(rx - 5, 0, 10, size);
+    ctx.fillStyle = PALETTE.blushPink;
+    ctx.fillRect(rx - 2, 0, 3, size);
   }
 
   return finalizeTexture(key, canvas, 1, 1);
+}
+
+/** Ornate woven royal barn aisle tapestry rug texture */
+export function getTapestryRugTexture(): THREE.CanvasTexture {
+  const key = 'tapestry-rug-v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 256;
+  const h = 512;
+  const [canvas, ctx] = makeCanvas(w, h);
+
+  ctx.fillStyle = '#B88CF2';
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft woven linen crosshatch
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 1.5;
+  for (let y = 0; y < h; y += 8) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  // Rose-pink inner frame + royal gold filigree border
+  ctx.strokeStyle = PALETTE.goldBright;
+  ctx.lineWidth = 10;
+  ctx.strokeRect(14, 14, w - 28, h - 28);
+
+  ctx.strokeStyle = PALETTE.rosePink;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(26, 26, w - 52, h - 52);
+
+  ctx.fillStyle = 'rgba(252, 248, 255, 0.22)';
+  ctx.fillRect(34, 34, w - 68, h - 68);
+
+  // Repeating ornamental diamond medallions down center of runner
+  for (let cy = 88; cy <= h - 88; cy += 112) {
+    ctx.fillStyle = 'rgba(242, 121, 184, 0.45)';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5, cy - 36);
+    ctx.lineTo(w * 0.5 + 42, cy);
+    ctx.lineTo(w * 0.5, cy + 36);
+    ctx.lineTo(w * 0.5 - 42, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = PALETTE.goldBright;
+    ctx.beginPath();
+    ctx.arc(w * 0.5, cy, 10, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return finalizeTexture(key, canvas, 1, 1);
+}
+
+/** Soft pearl & lilac marble checkerboard floor for the Dress-Up Salon */
+export function getMarbleParquetTexture(): THREE.CanvasTexture {
+  const key = 'marble-parquet-v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size, size);
+  const rng = createRng(7731);
+  const half = size / 2;
+
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 2; c++) {
+      ctx.fillStyle = (r + c) % 2 === 0 ? '#FCF8FF' : '#EAE0FA';
+      ctx.fillRect(c * half, r * half, half, half);
+      // Soft marble veining
+      ctx.strokeStyle = 'rgba(161, 106, 232, 0.12)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(c * half, r * half + rng() * half);
+      ctx.quadraticCurveTo(
+        c * half + half * 0.5,
+        r * half + rng() * half,
+        (c + 1) * half,
+        r * half + rng() * half,
+      );
+      ctx.stroke();
+    }
+  }
+
+  // Delicate gold corner diamond inlays
+  ctx.fillStyle = PALETTE.goldBright;
+  for (const [x, y] of [
+    [half, half],
+    [0, 0],
+    [size, 0],
+    [0, size],
+    [size, size],
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(x, y - 9);
+    ctx.lineTo(x + 9, y);
+    ctx.lineTo(x, y + 9);
+    ctx.lineTo(x - 9, y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  return finalizeTexture(key, canvas, 4, 4);
+}
+
+/** Luminous fairytale leaded stained-glass window texture (meadow sky + pastel rose/gold panes) */
+export function getStainedGlassTexture(): THREE.CanvasTexture {
+  const key = 'stained-glass-v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 256;
+  const h = 320;
+  const [canvas, ctx] = makeCanvas(w, h);
+
+  // Rich storybook sunlit stained-glass sky & pastel rose/lavender panes
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, '#72BFFF');
+  sky.addColorStop(0.45, '#CCA4FF');
+  sky.addColorStop(0.78, '#FFA3D2');
+  sky.addColorStop(1, '#7ED6A1');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft glowing sun disc in upper arch
+  const sun = ctx.createRadialGradient(w * 0.5, h * 0.26, 8, w * 0.5, h * 0.26, 70);
+  sun.addColorStop(0, 'rgba(255, 245, 168, 0.92)');
+  sun.addColorStop(1, 'rgba(255, 229, 127, 0)');
+  ctx.fillStyle = sun;
+  ctx.fillRect(0, 0, w, h);
+
+  // Vivid stained-glass rose & violet border panes around outer edge
+  ctx.strokeStyle = 'rgba(222, 102, 178, 0.72)';
+  ctx.lineWidth = 24;
+  ctx.strokeRect(12, 12, w - 24, h - 24);
+
+  // Crisp leaded timber window mullions with soft plum outline
+  ctx.strokeStyle = '#FCF8FF';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5, 0);
+  ctx.lineTo(w * 0.5, h);
+  ctx.moveTo(0, h * 0.36);
+  ctx.lineTo(w, h * 0.36);
+  ctx.moveTo(0, h * 0.68);
+  ctx.lineTo(w, h * 0.68);
+  ctx.stroke();
+
+  // Gleaming golden star medallion at upper arch center
+  ctx.fillStyle = PALETTE.goldBright;
+  ctx.strokeStyle = '#B876D9';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 24 : 11;
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
+    const px = w * 0.5 + Math.cos(a) * r;
+    const py = h * 0.2 + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  return finalizeTexture(key, canvas, 1, 1);
+}
+
+/** Elegant pastel striped fairytale salon wallpaper for the Dress-Up Boutique */
+export function getBoutiqueWallpaperTexture(): THREE.CanvasTexture {
+  const key = 'boutique-wallpaper-v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size, size);
+  const stripeW = 32;
+  for (let x = 0; x < size; x += stripeW) {
+    ctx.fillStyle = (x / stripeW) % 2 === 0 ? '#F6ECFF' : '#FCE7F3';
+    ctx.fillRect(x, 0, stripeW, size);
+    // Tiny sparkle star dots down alternate stripes
+    if ((x / stripeW) % 2 === 1) {
+      ctx.fillStyle = 'rgba(245, 197, 66, 0.45)';
+      for (let y = 20; y < size; y += 64) {
+        ctx.beginPath();
+        ctx.arc(x + stripeW * 0.5, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  return finalizeTexture(key, canvas, 4, 2);
 }
 
 /** Iridescent veined butterfly fairy wing texture */

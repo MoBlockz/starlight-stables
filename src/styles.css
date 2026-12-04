@@ -781,6 +781,13 @@ button {
 }
 
 /* Ribbons Room */
+.ribbons-shell {
+  background:
+    radial-gradient(circle at 12% 10%, rgba(255, 229, 127, 0.34), transparent 36%),
+    radial-gradient(circle at 88% 18%, rgba(242, 121, 184, 0.24), transparent 38%),
+    linear-gradient(155deg, #F4ECFF 0%, #FFE6F5 52%, #FFF4E2 100%);
+}
+
 .ribbons-scroll {
   flex: 1;
   overflow-y: auto;
@@ -797,17 +804,31 @@ button {
 }
 
 .summary-tile {
-  padding: 14px;
+  padding: 12px 14px;
   text-align: center;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 4px;
 }
 
+.summary-tile__badge {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  border: 2px solid var(--lavender);
+  box-shadow: 0 4px 10px rgba(91, 44, 142, 0.12);
+}
+
 .summary-tile__value {
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 900;
   color: var(--purple-deep);
+  line-height: 1.1;
 }
 
 .summary-tile__label {
@@ -829,6 +850,79 @@ button {
   align-items: center;
   text-align: center;
   gap: 6px;
+  background: linear-gradient(180deg, rgba(255, 252, 255, 0.94) 0%, rgba(246, 236, 255, 0.9) 100%);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ribbon-card--earned {
+  border-color: var(--gold-bright);
+  box-shadow: 0 10px 24px rgba(126, 70, 194, 0.18), 0 0 0 2px rgba(255, 229, 127, 0.55);
+}
+
+.rosette-svg {
+  filter: drop-shadow(0 5px 8px rgba(91, 44, 142, 0.18));
+  margin-bottom: -4px;
+}
+
+.rosette-svg--earned {
+  filter: drop-shadow(0 6px 12px rgba(242, 121, 184, 0.34));
+}
+
+.rosette-stars {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 2px 0;
+}
+
+.ribbon-card__status {
+  font-size: 12px;
+  font-weight: 800;
+  color: #C84B9E;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(249, 180, 216, 0.24);
+}
+
+.bond-friends-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.bond-friend-card {
+  padding: 10px 12px;
+  border-radius: 18px;
+  background: #FFFDFE;
+  border: 2.5px solid var(--lavender-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bond-friend-card__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bond-friend-card__hearts {
+  font-size: 14px;
+  letter-spacing: 1px;
+}
+
+.bond-friend-card__bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--lavender-mist);
+  overflow: hidden;
+}
+
+.bond-friend-card__fill {
+  height: 100%;
+  border-radius: 999px;
 }
 
 .ipad-tip-banner {

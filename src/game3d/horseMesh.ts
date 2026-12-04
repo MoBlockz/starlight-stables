@@ -101,19 +101,18 @@ export function createHorseRig3D(
   root.add(bodyPivot);
 
   const coatTex = getHorseCoatTexture(horse.coat, horse.coatShade, horse.pattern, horse.patternColor);
-  const coatMat = mat(horse.coat, { map: coatTex, roughness: 0.46, metalness: 0.05 });
-  const coatPlainMat = mat(horse.coat, { roughness: 0.46, metalness: 0.05 });
-  const shadeMat = mat(horse.coatShade, { roughness: 0.52 });
+  const coatMat = mat(horse.coat, { map: coatTex, roughness: 0.46, metalness: 0.04 });
+  const coatPlainMat = mat(horse.coat, { roughness: 0.46, metalness: 0.04 });
   const muzzleMat = mat(horse.muzzle, { roughness: 0.42 });
-  const hoofMat = mat(horse.hoof, { roughness: 0.3, metalness: 0.16 });
+  const hoofMat = mat(horse.hoof, { roughness: 0.28, metalness: 0.18 });
   const sockMat = horse.pattern === 'sock' ? mat(horse.patternColor, { roughness: 0.45 }) : coatPlainMat;
   const eyeMat = mat(PALETTE.eyeDark, { roughness: 0.08, metalness: 0.22 });
   const whiteMat = mat(PALETTE.sparkleWhite, {
     roughness: 0.2,
     emissive: PALETTE.sparkleWhite,
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.24,
   });
-  const blushMat = mat(PALETTE.blush, { roughness: 0.65, transparent: true, opacity: 0.68 });
+  const blushMat = mat(PALETTE.blush, { roughness: 0.65, transparent: true, opacity: 0.72 });
   const goldMat = mat(PALETTE.goldBright, {
     roughness: 0.22,
     metalness: 0.48,
@@ -121,13 +120,13 @@ export function createHorseRig3D(
     emissiveIntensity: 0.16,
   });
   const blanketTex = getSaddleBlanketTexture(tack.blanket, tack.blanketTrim);
-  const blanketMat = mat(tack.blanket, { map: blanketTex, roughness: 0.58 });
+  const blanketMat = mat(tack.blanket, { map: blanketTex, roughness: 0.56 });
   const saddleMat = mat(tack.saddle, { roughness: 0.38, metalness: 0.12 });
   const bridleMat = mat(tack.bridle, { roughness: 0.25, metalness: 0.42 });
 
   // Luminous magical aura (visible during Rainbow Gallop)
   const rainbowAura = new THREE.Mesh(
-    new THREE.SphereGeometry(1.82, 18, 14),
+    new THREE.SphereGeometry(1.82, 20, 14),
     mat(PALETTE.goldBright, {
       transparent: true,
       opacity: 0.2,
@@ -140,19 +139,19 @@ export function createHorseRig3D(
   rainbowAura.visible = false;
   bodyPivot.add(rainbowAura);
 
-  // 1. Sculpted Organic Equine Torso via LatheGeometry (proud chest, slim barrel, rounded hindquarters!)
-  const torsoProfile: THREE.Vector2[] = [
-    new THREE.Vector2(0.01, -1.04),
-    new THREE.Vector2(0.28, -0.96),
-    new THREE.Vector2(0.47, -0.74),
-    new THREE.Vector2(0.51, -0.44),
-    new THREE.Vector2(0.45, -0.05),
-    new THREE.Vector2(0.49, 0.38),
-    new THREE.Vector2(0.52, 0.7),
-    new THREE.Vector2(0.38, 0.94),
-    new THREE.Vector2(0.01, 1.03),
-  ];
-  const torsoGeo = new THREE.LatheGeometry(torsoProfile, 22);
+  // 1. High-Resolution Smooth Organic Equine Torso via spline-sampled LatheGeometry (ZERO faceted corners!)
+  const rawTorsoCurve = new THREE.SplineCurve([
+    new THREE.Vector2(0.01, -1.06),
+    new THREE.Vector2(0.29, -0.97),
+    new THREE.Vector2(0.47, -0.76),
+    new THREE.Vector2(0.51, -0.46),
+    new THREE.Vector2(0.47, -0.06),
+    new THREE.Vector2(0.5, 0.36),
+    new THREE.Vector2(0.52, 0.68),
+    new THREE.Vector2(0.39, 0.94),
+    new THREE.Vector2(0.01, 1.05),
+  ]);
+  const torsoGeo = new THREE.LatheGeometry(rawTorsoCurve.getPoints(28), 32);
   torsoGeo.rotateX(Math.PI * 0.5);
   const torso = new THREE.Mesh(torsoGeo, coatMat);
   torso.scale.set(0.92, 1.04, 1.0);
@@ -160,14 +159,14 @@ export function createHorseRig3D(
   torso.receiveShadow = true;
   bodyPivot.add(torso);
 
-  // Soft muscular shoulders & hindquarters blend
-  const chestBlend = new THREE.Mesh(new THREE.SphereGeometry(0.44, 16, 14), coatPlainMat);
-  chestBlend.scale.set(0.92, 1.05, 0.92);
-  chestBlend.position.set(0, 0.08, 0.66);
+  // Soft seamless muscular chest, shoulder & hindquarters contours
+  const chestBlend = new THREE.Mesh(new THREE.SphereGeometry(0.45, 22, 18), coatPlainMat);
+  chestBlend.scale.set(0.92, 1.04, 0.94);
+  chestBlend.position.set(0, 0.08, 0.64);
   chestBlend.castShadow = true;
   bodyPivot.add(chestBlend);
 
-  const croupBlend = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 14), coatPlainMat);
+  const croupBlend = new THREE.Mesh(new THREE.SphereGeometry(0.47, 22, 18), coatPlainMat);
   croupBlend.scale.set(0.96, 1.02, 0.98);
   croupBlend.position.set(0, 0.06, -0.62);
   croupBlend.castShadow = true;
@@ -176,7 +175,7 @@ export function createHorseRig3D(
   // 2. Quilted Embroidered Royal Saddle Blanket & Sculpted Saddle
   if (!isFoal) {
     const blanket = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.51, 0.52, 0.94, 22, 1, false, -Math.PI * 0.62, Math.PI * 1.24),
+      new THREE.CylinderGeometry(0.512, 0.522, 0.96, 28, 1, false, -Math.PI * 0.62, Math.PI * 1.24),
       blanketMat,
     );
     blanket.rotation.x = Math.PI * 0.5;
@@ -186,31 +185,30 @@ export function createHorseRig3D(
     bodyPivot.add(blanket);
 
     if (showRider) {
-      // Sculpted saddle seat + side flaps + stirrups!
-      const seat = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.36, 8, 14), saddleMat);
+      const seat = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.36, 10, 16), saddleMat);
       seat.rotation.x = Math.PI * 0.5;
       seat.scale.set(1.38, 0.58, 1.0);
       seat.position.set(0, 0.45, -0.04);
       seat.castShadow = true;
       bodyPivot.add(seat);
 
-      const cantle = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), saddleMat);
+      const cantle = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 12), saddleMat);
       cantle.scale.set(1.2, 0.68, 0.52);
       cantle.position.set(0, 0.56, -0.34);
       bodyPivot.add(cantle);
 
-      const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.18, 14, 10), saddleMat);
+      const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 12), saddleMat);
       pommel.scale.set(1.12, 0.65, 0.55);
       pommel.position.set(0, 0.55, 0.25);
       bodyPivot.add(pommel);
 
       for (const side of [-1, 1]) {
-        const flap = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), saddleMat);
+        const flap = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 12), saddleMat);
         flap.scale.set(0.2, 1.15, 0.92);
         flap.position.set(side * 0.48, 0.16, -0.02);
         bodyPivot.add(flap);
 
-        const stirrup = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.018, 6, 12), goldMat);
+        const stirrup = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.018, 8, 14), goldMat);
         stirrup.position.set(side * 0.52, -0.22, 0.04);
         stirrup.rotation.y = Math.PI * 0.5;
         bodyPivot.add(stirrup);
@@ -218,49 +216,84 @@ export function createHorseRig3D(
     }
   }
 
-  // 3. Four Gracefully Tapered Anatomical Equine Legs (Thigh/Shoulder -> Knee -> Cannon -> Feathering -> Hoof)
+  // 3. Four Seamless Sculpted Organic Legs (rounded capsule/lathe segments — ZERO flat hip caps!)
   const makeLeg = (lx: number, lz: number, isFront: boolean) => {
     const upper = new THREE.Group();
-    upper.position.set(lx, -0.18, lz);
+    upper.position.set(lx, -0.14, lz);
     bodyPivot.add(upper);
 
-    // Sculpted upper thigh / shoulder tapering cleanly to knee/hock
-    const upperMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(isFront ? 0.165 : 0.19, 0.105, 0.62, 14),
-      isFront ? coatPlainMat : shadeMat,
+    // Smooth rounded hip/shoulder haunch muscle blending seamlessly into torso!
+    const jointCap = new THREE.Mesh(
+      new THREE.SphereGeometry(isFront ? 0.195 : 0.23, 18, 14),
+      coatPlainMat,
     );
-    upperMesh.position.set(0, -0.29, isFront ? 0 : -0.04);
-    upperMesh.rotation.x = isFront ? 0.04 : -0.12;
+    jointCap.scale.set(0.95, 1.18, 1.05);
+    jointCap.position.set(-Math.sign(lx) * 0.03, 0.02, 0);
+    jointCap.castShadow = true;
+    upper.add(jointCap);
+
+    // Smooth tapered upper limb (rounded at BOTH ends via spline LatheGeometry!)
+    const topR = isFront ? 0.165 : 0.185;
+    const botR = 0.105;
+    const upperCurve = new THREE.SplineCurve([
+      new THREE.Vector2(0.01, 0.12),
+      new THREE.Vector2(topR, 0.04),
+      new THREE.Vector2((topR + botR) * 0.52, -0.28),
+      new THREE.Vector2(botR, -0.58),
+      new THREE.Vector2(0.01, -0.66),
+    ]);
+    const upperMesh = new THREE.Mesh(
+      new THREE.LatheGeometry(upperCurve.getPoints(16), 18),
+      coatPlainMat,
+    );
+    upperMesh.position.set(0, -0.02, isFront ? 0 : -0.02);
+    upperMesh.rotation.x = isFront ? 0.03 : -0.1;
     upperMesh.castShadow = true;
     upper.add(upperMesh);
 
-    // Smooth rounded knee / hock joint
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.108, 12, 10), coatPlainMat);
-    knee.position.set(0, -0.6, isFront ? 0.01 : -0.07);
-    upper.add(knee);
-
+    // Seamless rounded knee / hock (flush with upper & lower spline tapers — no bead bump!)
     const lower = new THREE.Group();
-    lower.position.set(0, -0.6, isFront ? 0.01 : -0.07);
+    lower.position.set(0, -0.62, isFront ? 0.01 : -0.06);
     upper.add(lower);
 
-    // Slender cannon bone
-    const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.078, 0.48, 12), sockMat);
-    cannon.position.set(0, -0.24, 0.01);
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.094, 14, 12), sockMat);
+    lower.add(knee);
+
+    // Tapered slender cannon bone with rounded ends
+    const cannonCurve = new THREE.SplineCurve([
+      new THREE.Vector2(0.01, 0.06),
+      new THREE.Vector2(0.093, 0.0),
+      new THREE.Vector2(0.082, -0.26),
+      new THREE.Vector2(0.08, -0.48),
+      new THREE.Vector2(0.01, -0.54),
+    ]);
+    const cannon = new THREE.Mesh(
+      new THREE.LatheGeometry(cannonCurve.getPoints(12), 16),
+      sockMat,
+    );
+    cannon.position.set(0, 0, 0.01);
     cannon.castShadow = true;
     lower.add(cannon);
 
-    // Cute soft fetlock feathering puff right above the hoof!
+    // Dainty sculpted fetlock cuff sitting cleanly ABOVE the glossy hoof
     const feather = new THREE.Mesh(
-      new THREE.ConeGeometry(0.115, 0.18, 10),
-      horse.pattern === 'sock' ? sockMat : mat(mane.primary, { roughness: 0.5 }),
+      new THREE.ConeGeometry(0.098, 0.13, 14),
+      horse.pattern === 'sock' ? sockMat : mat(mane.primary, { roughness: 0.48 }),
     );
-    feather.position.set(0, -0.47, -0.02);
-    feather.rotation.x = -0.15;
+    feather.position.set(0, -0.43, -0.015);
+    feather.rotation.x = -0.14;
     lower.add(feather);
 
-    // Flared glossy storybook hoof
-    const hoof = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.132, 0.16, 14), hoofMat);
-    hoof.position.set(0, -0.56, 0.03);
+    // Crisp glossy storybook hoof clearly visible beneath the fetlock
+    const hoofCurve = new THREE.SplineCurve([
+      new THREE.Vector2(0.01, 0.095),
+      new THREE.Vector2(0.092, 0.085),
+      new THREE.Vector2(0.122, -0.055),
+      new THREE.Vector2(0.126, -0.09),
+      new THREE.Vector2(0.01, -0.09),
+    ]);
+    const hoof = new THREE.Mesh(new THREE.LatheGeometry(hoofCurve.getPoints(10), 18), hoofMat);
+    hoof.position.set(0, -0.56, 0.018);
     hoof.castShadow = true;
     lower.add(hoof);
 
@@ -268,40 +301,40 @@ export function createHorseRig3D(
   };
 
   const legs = {
-    fl: makeLeg(0.26, 0.64, true),
-    fr: makeLeg(-0.26, 0.64, true),
-    bl: makeLeg(0.27, -0.62, false),
-    br: makeLeg(-0.27, -0.62, false),
+    fl: makeLeg(0.25, 0.62, true),
+    fr: makeLeg(-0.25, 0.62, true),
+    bl: makeLeg(0.26, -0.6, false),
+    br: makeLeg(-0.26, -0.6, false),
   };
 
-  // 4. Silky Sweeping Multi-Strand Ribbon Tail (TubeGeometry — zero snowballs!)
+  // 4. Lush Silky Cascading 7-Ribbon Tail
   const tailPivot = new THREE.Group();
   tailPivot.position.set(0, 0.28, -0.96);
   bodyPivot.add(tailPivot);
 
   const strandColors = mane.isRainbow
-    ? [PALETTE.rosePink, PALETTE.goldBright, PALETTE.aquaPastel, PALETTE.lavender, PALETTE.cottonPink]
-    : [mane.primary, mane.secondary, mane.primary, mane.secondary, mane.primary];
+    ? [PALETTE.rosePink, PALETTE.goldBright, PALETTE.aquaPastel, PALETTE.lavender, PALETTE.cottonPink, PALETTE.mintGrass, PALETTE.skyPastel]
+    : [mane.primary, mane.secondary, mane.primary, mane.secondary, mane.primary, mane.secondary, mane.primary];
 
   strandColors.forEach((col, i) => {
-    const spreadX = (i - 2) * 0.055;
-    const spreadZ = Math.abs(i - 2) * -0.04;
+    const spreadX = (i - 3) * 0.048;
+    const spreadZ = Math.abs(i - 3) * -0.035;
     const curve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(spreadX * 0.8, 0.08, -0.22),
-      new THREE.Vector3(spreadX * 1.4, -0.22 - i * 0.03, -0.44 + spreadZ),
-      new THREE.Vector3(spreadX * 1.2, -0.66 - (i % 2) * 0.08, -0.52 + spreadZ),
-      new THREE.Vector3(spreadX * 0.5, -0.98 - (i % 3) * 0.06, -0.38 + spreadZ),
+      new THREE.Vector3(spreadX * 0.7, 0.1, -0.22),
+      new THREE.Vector3(spreadX * 1.4, -0.2 - (i % 3) * 0.03, -0.46 + spreadZ),
+      new THREE.Vector3(spreadX * 1.3, -0.68 - (i % 2) * 0.08, -0.56 + spreadZ),
+      new THREE.Vector3(spreadX * 0.5, -1.04 - (i % 3) * 0.07, -0.4 + spreadZ),
     ]);
-    const tubeGeo = createTaperedTube(curve, 16, 0.105, 0.024, 8);
-    const strand = new THREE.Mesh(tubeGeo, mat(col, { roughness: 0.42 }));
+    const tubeGeo = createTaperedTube(curve, 18, 0.11, 0.022, 10);
+    const strand = new THREE.Mesh(tubeGeo, mat(col, { roughness: 0.38 }));
     strand.castShadow = true;
     tailPivot.add(strand);
   });
 
   if (!isFoal && horseStyle.accessoryId === 'satinBows') {
     const bow = createRibbonBow3D(tack.blanket);
-    bow.position.set(0, 0.08, -0.14);
+    bow.position.set(0, 0.1, -0.14);
     tailPivot.add(bow);
   }
 
@@ -318,61 +351,82 @@ export function createHorseRig3D(
     bodyPivot.add(wingR);
   }
 
-  // 6. Graceful Arched Tapered Neck & Sculpted Expressive Equine Head
+  // 6. Smooth Arched Tapered Neck & Seamless Sculpted Equine Head
   const neckPivot = new THREE.Group();
-  neckPivot.position.set(0, 0.24, 0.72);
+  neckPivot.position.set(0, 0.22, 0.68);
   bodyPivot.add(neckPivot);
 
-  const neckGeo = new THREE.CylinderGeometry(0.21, 0.34, 0.96, 18);
-  const neck = new THREE.Mesh(neckGeo, coatPlainMat);
-  neck.position.set(0, 0.42, 0.18);
-  neck.rotation.x = 0.42;
-  neck.scale.set(0.84, 1.0, 1.06);
+  // Rounded-end organic neck profile blending smoothly into chest & skull (no sharp base ridge!)
+  const neckCurve = new THREE.SplineCurve([
+    new THREE.Vector2(0.01, -0.62),
+    new THREE.Vector2(0.39, -0.44),
+    new THREE.Vector2(0.3, -0.02),
+    new THREE.Vector2(0.215, 0.42),
+    new THREE.Vector2(0.01, 0.54),
+  ]);
+  const neck = new THREE.Mesh(new THREE.LatheGeometry(neckCurve.getPoints(18), 24), coatPlainMat);
+  neck.position.set(0, 0.38, 0.16);
+  neck.rotation.x = 0.38;
+  neck.scale.set(0.88, 1.04, 1.1);
   neck.castShadow = true;
   neckPivot.add(neck);
 
-  // Flowing Sweeping Ribbon Mane along the arched crest!
-  for (let i = 0; i < 6; i++) {
+  // Lush Cascading 10-Lock Flowing Mane!
+  for (let i = 0; i < 10; i++) {
     const col = strandColors[i % strandColors.length];
-    const t = i / 5;
-    const baseY = 0.86 - t * 0.68;
-    const baseZ = 0.18 - t * 0.28;
+    const t = i / 9;
+    const baseY = 0.9 - t * 0.76;
+    const baseZ = 0.21 - t * 0.3;
     const side = i % 2 === 0 ? 1 : -1;
     const lockCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, baseY, baseZ),
-      new THREE.Vector3(side * 0.14, baseY - 0.04, baseZ - 0.18),
-      new THREE.Vector3(side * 0.2, baseY - 0.22, baseZ - 0.32),
-      new THREE.Vector3(side * 0.13, baseY - 0.38, baseZ - 0.36),
+      new THREE.Vector3(side * 0.15, baseY - 0.03, baseZ - 0.16),
+      new THREE.Vector3(side * 0.23, baseY - 0.22, baseZ - 0.3),
+      new THREE.Vector3(side * 0.14, baseY - 0.42, baseZ - 0.34),
     ]);
     const lockMesh = new THREE.Mesh(
-      createTaperedTube(lockCurve, 10, 0.088, 0.02, 7),
-      mat(col, { roughness: 0.4 }),
+      createTaperedTube(lockCurve, 12, 0.095, 0.02, 8),
+      mat(col, { roughness: 0.38 }),
     );
     lockMesh.castShadow = true;
     neckPivot.add(lockMesh);
   }
 
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.9, 0.42);
+  headGroup.position.set(0, 0.92, 0.42);
   neckPivot.add(headGroup);
 
-  // Sculpted graceful equine skull & tapered nasal bridge
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.3, 18, 14), coatPlainMat);
-  skull.scale.set(0.86, 0.92, 1.05);
+  // Seamless sculpted equine skull + gentle forehead-to-muzzle bridge (zero sharp cylinder edge!)
+  const headCurve = new THREE.SplineCurve([
+    new THREE.Vector2(0.01, -0.26),
+    new THREE.Vector2(0.28, -0.14),
+    new THREE.Vector2(0.3, 0.05),
+    new THREE.Vector2(0.23, 0.26),
+    new THREE.Vector2(0.18, 0.42),
+    new THREE.Vector2(0.01, 0.52),
+  ]);
+  const headGeo = new THREE.LatheGeometry(headCurve.getPoints(20), 24);
+  headGeo.rotateX(Math.PI * 0.5 + 0.24);
+  const skull = new THREE.Mesh(headGeo, coatPlainMat);
+  skull.scale.set(0.88, 0.94, 1.0);
   skull.castShadow = true;
   headGroup.add(skull);
 
-  const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.23, 0.42, 14), coatPlainMat);
-  bridge.rotation.x = Math.PI * 0.5 + 0.28;
-  bridge.position.set(0, -0.07, 0.24);
-  bridge.castShadow = true;
-  headGroup.add(bridge);
-
-  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.195, 16, 12), muzzleMat);
-  muzzle.scale.set(0.9, 0.84, 1.06);
-  muzzle.position.set(0, -0.14, 0.44);
+  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.195, 20, 16), muzzleMat);
+  muzzle.scale.set(0.88, 0.84, 1.08);
+  muzzle.position.set(0, -0.12, 0.44);
   muzzle.castShadow = true;
   headGroup.add(muzzle);
+
+  // Cute subtle warm smiling lip arc under the velvety muzzle!
+  const smile = new THREE.Mesh(
+    new THREE.TorusGeometry(0.095, 0.012, 6, 14, Math.PI * 0.72),
+    mat(PALETTE.ink, { roughness: 0.5 }),
+  );
+  smile.position.set(0, -0.19, 0.51);
+  smile.rotation.x = Math.PI * 0.65;
+  smile.rotation.z = Math.PI * 1.14;
+  headGroup.add(smile);
 
   // Forehead white blaze / star marking
   if (horse.pattern === 'blaze' || horse.pattern === 'heart') {
