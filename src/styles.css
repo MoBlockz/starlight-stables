@@ -998,6 +998,184 @@ button {
   border-color: var(--purple-royal);
 }
 
+/* Responsive iPhone Portrait & Compact Tablet HUD — ZERO clipped/offscreen controls! */
+@media (max-width: 900px) {
+  .ride-hud {
+    padding: calc(8px + var(--safe-top)) calc(10px + var(--safe-right))
+      calc(12px + var(--safe-bottom)) calc(10px + var(--safe-left));
+  }
+
+  .ride-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .ride-topbar-group {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .ride-topbar .toggle-group {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .ride-topbar .toggle-pill {
+    padding: 5px 4px;
+    font-size: 11px;
+    min-height: 36px;
+    text-align: center;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ride-topbar .pill-btn {
+    min-height: 38px !important;
+    padding: 4px 10px !important;
+    font-size: 12px !important;
+    border-width: 2.5px;
+  }
+
+  .ride-topbar .stat-chip {
+    min-height: 36px !important;
+    padding: 4px 9px !important;
+    font-size: 12px !important;
+    gap: 5px;
+  }
+
+  .ride-topbar .icon-circle-btn {
+    width: 38px !important;
+    height: 38px !important;
+    font-size: 16px !important;
+    border-width: 2.5px;
+  }
+
+  .minimap-shell {
+    transform: scale(0.76);
+    transform-origin: top right;
+  }
+
+  .ride-controls-3d {
+    align-items: flex-end;
+    gap: 8px;
+  }
+
+  .joystick-base {
+    width: 112px;
+    height: 112px;
+  }
+
+  .joystick-knob {
+    width: 52px;
+    height: 52px;
+    font-size: 22px;
+  }
+
+  .controls-hint-chip {
+    display: none;
+  }
+
+  .right-action-cluster {
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-areas:
+      'hi jump'
+      'boost jump';
+    align-items: end;
+    justify-items: end;
+    gap: 8px;
+  }
+
+  .say-hi-btn {
+    grid-area: hi;
+    width: 60px;
+    height: 60px;
+    font-size: 10px;
+    border-width: 3px;
+  }
+
+  .say-hi-btn span:first-child {
+    font-size: 20px !important;
+  }
+
+  .boost-thumb-btn {
+    grid-area: boost;
+    min-width: 108px;
+    min-height: 56px;
+    padding: 6px 10px;
+    border-radius: 20px;
+    border-width: 3px;
+    gap: 4px;
+  }
+
+  .boost-thumb-btn span {
+    font-size: 11px !important;
+  }
+
+  .boost-dot {
+    width: 11px;
+    height: 11px;
+  }
+
+  .jump-thumb-btn {
+    grid-area: jump;
+    width: 92px;
+    height: 92px;
+    font-size: 15px;
+    border-width: 4px;
+  }
+
+  .jump-thumb-btn__icon {
+    font-size: 28px;
+  }
+
+  .home-deck {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .home-actions-row {
+    gap: 8px;
+  }
+
+  .home-actions-row .toggle-group {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .home-actions-row .toggle-pill {
+    flex: 1;
+    padding: 6px 6px;
+    font-size: 12px;
+    min-height: 36px;
+  }
+
+  .home-nav-buttons {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .home-nav-buttons .pill-btn {
+    flex: 1;
+    min-height: 48px;
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+
+  .ride-hero-btn {
+    min-height: 52px;
+    font-size: 16px !important;
+  }
+}
+
 /* Responsive portrait / smaller tablet adjustments */
 @media (max-width: 820px) {
   .biome-strip {

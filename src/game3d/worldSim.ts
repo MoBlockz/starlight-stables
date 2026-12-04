@@ -614,22 +614,26 @@ export class WorldSim3D {
 
   /**
    * Enforces impenetrable, smooth-sliding boundaries:
-   * - Track Race: locked cleanly inside the spline track corridor guardrails!
+   * - Track Race: locked cleanly inside the spline track corridor guardrails + gentle rail-glide steering!
    * - Jump Show & Barrels: locked cleanly inside the enclosed pastel Show Arena ring!
-   * - Free Explore: locked inside valley perimeter + solid buildings + solid bridge guardrails!
+   * - Free Explore: open ONLY at wide track gates, solid everywhere along non-gate track rails, buildings & outer valley!
    */
   private enforceSolidBoundariesAndGround(dt: number) {
     const track = this.layout.track;
     const proj = projectOntoTrack(track, this.x, this.z, this.groundY, this.lastTrackSampleIndex);
 
     if (this.mode === 'race') {
-      // Strictly keep horse inside left/right track guardrails (smooth rail slide!)
-      const maxLat = track.halfWidth - 1.15;
+      // Strictly keep horse inside left/right track guardrails + smoothly curve heading along the rail!
+      const maxLat = track.halfWidth - 1.25;
       if (Math.abs(proj.signedLateral) > maxLat) {
         const clampedLat = Math.sign(proj.signedLateral) * maxLat;
         this.x = proj.point.x + proj.point.nx * clampedLat;
         this.z = proj.point.z + proj.point.nz * clampedLat;
-        this.speed *= 0.96;
+        // Gently align horse heading toward the track direction so she glides effortlessly around corners!
+        const tangentHeading = proj.point.heading;
+        const headingDelta = normalizeAngle(tangentHeading - this.heading);
+        this.heading = normalizeAngle(this.heading + headingDelta * Math.min(1, dt * 4.5));
+        this.speed *= 0.97;
       }
       this.lastTrackSampleIndex = proj.sampleIndex;
       this.groundY += (proj.elevationY - this.groundY) * Math.min(1, dt * 14);
@@ -638,7 +642,7 @@ export class WorldSim3D {
 
     if (this.mode === 'jumping' || this.mode === 'barrels') {
       // Strictly keep horse inside the enclosed Show Arena fence ring!
-      const maxR = WORLD_3D.arenaRadius - 1.3;
+      const maxR = WORLD_3D.arenaRadius - 1.4;
       const dist = Math.hypot(this.x, this.z);
       if (dist > maxR && dist > 0.001) {
         const k = maxR / dist;
@@ -646,7 +650,6 @@ export class WorldSim3D {
         this.z *= k;
         this.speed *= 0.96;
       }
-      // Solid barrels gently push horse smoothly around them!
       if (this.mode === 'barrels') {
         for (const b of this.layout.barrels) {
           this.pushOutCircle(b.x, b.z, 1.45);
@@ -656,9 +659,9 @@ export class WorldSim3D {
       return;
     }
 
-    // Free Explore mode: open wide gates, solid valley boundary, solid buildings, solid elevated bridge guardrails!
+    // Free Explore mode: solid outer valley fence, solid buildings, solid non-gate track rails!
     const distFromOrigin = Math.hypot(this.x, this.z);
-    const maxValley = WORLD_3D.valleyRadius - 1.5;
+    const maxValley = WORLD_3D.valleyRadius - 1.6;
     if (distFromOrigin > maxValley) {
       const k = maxValley / distFromOrigin;
       this.x *= k;
@@ -670,18 +673,29 @@ export class WorldSim3D {
     this.pushOutCircle(this.layout.stablePos.x, this.layout.stablePos.z, 10.5);
     this.pushOutCircle(this.layout.gazeboPos.x, this.layout.gazeboPos.z, 6.2);
 
-    // Smooth elevation when riding onto the spline track's hills & bridges
-    if (proj.distance < track.halfWidth + 1.2) {
+    // Solid non-gate track guardrails: horse passes cleanly through the 4 wide open track gates,
+    // and never clips through visible solid fence rails!
+    const gateBand =
+      !proj.point.isBridge &&
+      (proj.sampleIndex <= 6 ||
+        proj.sampleIndex >= track.samples.length - 4 ||
+        Math.abs(proj.sampleIndex - 40) <= 4 ||
+        Math.abs(proj.sampleIndex - 80) <= 4 ||
+        Math.abs(proj.sampleIndex - 120) <= 4);
+
+    const railPos = track.halfWidth + 0.45;
+    const absLat = Math.abs(proj.signedLateral);
+    if (!gateBand && Math.abs(absLat - railPos) < 1.25) {
+      // Push smoothly to whichever side of the solid rail the horse is already on!
+      const side = Math.sign(proj.signedLateral) || 1;
+      const targetLat = absLat < railPos ? side * (railPos - 1.28) : side * (railPos + 1.28);
+      this.x = proj.point.x + proj.point.nx * targetLat;
+      this.z = proj.point.z + proj.point.nz * targetLat;
+    }
+
+    // Smooth elevation when riding on the spline track's hills & bridges
+    if (proj.distance < track.halfWidth + 0.8) {
       this.lastTrackSampleIndex = proj.sampleIndex;
-      // Keep horse safely between bridge guardrails while elevated on a high bridge/overpass!
-      if (proj.point.isBridge && this.groundY > 1.1) {
-        const maxBridgeLat = track.halfWidth - 1.1;
-        if (Math.abs(proj.signedLateral) > maxBridgeLat) {
-          const clamped = Math.sign(proj.signedLateral) * maxBridgeLat;
-          this.x = proj.point.x + proj.point.nx * clamped;
-          this.z = proj.point.z + proj.point.nz * clamped;
-        }
-      }
       this.groundY += (proj.elevationY - this.groundY) * Math.min(1, dt * 12);
     } else {
       this.groundY += (0 - this.groundY) * Math.min(1, dt * 10);
@@ -1027,6 +1041,30 @@ export class WorldSim3D {
     }
 
     this.foal.y += (this.groundY - this.foal.y) * Math.min(1, dt * 10);
+
+    // Keep Baby Foal strictly inside the same solid boundary as the hero horse!
+    if (this.mode === 'race') {
+      const fProj = projectOntoTrack(
+        this.layout.track,
+        this.foal.x,
+        this.foal.z,
+        this.foal.y,
+        this.lastTrackSampleIndex,
+      );
+      const maxLat = this.layout.track.halfWidth - 1.1;
+      if (Math.abs(fProj.signedLateral) > maxLat) {
+        const c = Math.sign(fProj.signedLateral) * maxLat;
+        this.foal.x = fProj.point.x + fProj.point.nx * c;
+        this.foal.z = fProj.point.z + fProj.point.nz * c;
+      }
+    } else if (this.mode === 'jumping' || this.mode === 'barrels') {
+      const fd = Math.hypot(this.foal.x, this.foal.z);
+      const maxR = WORLD_3D.arenaRadius - 1.2;
+      if (fd > maxR && fd > 0.001) {
+        this.foal.x *= maxR / fd;
+        this.foal.z *= maxR / fd;
+      }
+    }
   }
 
   private syncAiPositions(dt: number) {

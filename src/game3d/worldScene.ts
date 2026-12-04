@@ -135,7 +135,7 @@ export function createWorldScene3D(
 
   // 2. Painted Meadow Ground + 500 Swaying Instanced Wildflowers + Non-Circular 3D Spline Track + Bridges & Ice Tunnel!
   buildTerrainAndWildflowers(scene, biome, sim.layout.track);
-  const { boostPadMeshes } = buildSplineTrack3D(scene, sim.layout.track, biome);
+  const { boostPadMeshes, trackGateMeshes } = buildSplineTrack3D(scene, sim.layout.track, biome);
   const arenaFenceGroup = buildArenaFenceAndGates(scene, biome);
 
   // 3. Textured Landmarks: Castle, Barn, Gazebo, Animated Rippling Pond & Splash Brook
@@ -398,8 +398,10 @@ export function createWorldScene3D(
         });
       }
 
-      // Show closed arena fence in Jump Show & Barrels, barrels only in Barrels, arena hurdles hidden in Barrels!
+      // Show closed arena fence in Jump Show & Barrels, open wide track gates in Explore!
       arenaFenceGroup.visible = currentSim.mode === 'jumping' || currentSim.mode === 'barrels';
+      const gatesClosed = currentSim.mode === 'race';
+      for (const gm of trackGateMeshes) gm.visible = gatesClosed;
       barrelGroup.visible = currentSim.mode === 'barrels';
       for (const hg of hurdleGroups) {
         hg.group.visible = currentSim.mode !== 'barrels' || hg.zone === 'track';
@@ -561,6 +563,17 @@ export function createWorldScene3D(
       camPos.y += (desiredCamY - camPos.y) * Math.min(1, dt * 5.8);
       camPos.z += (desiredCamZ - camPos.z) * Math.min(1, dt * 6.5);
 
+      // Keep chase camera safely inside the valley & above the ground!
+      const camDist = Math.hypot(camPos.x, camPos.z);
+      if (camDist > 112) {
+        const k = 112 / camDist;
+        camPos.x *= k;
+        camPos.z *= k;
+      }
+      if (camPos.y < currentSim.groundY + 2.4) {
+        camPos.y = currentSim.groundY + 2.4;
+      }
+
       const desiredLookX = currentSim.x + Math.sin(currentSim.heading) * 4.5;
       const desiredLookY = currentSim.worldY + 2.1;
       const desiredLookZ = currentSim.z + Math.cos(currentSim.heading) * 4.5;
@@ -685,13 +698,14 @@ function buildSkyAndDome(scene: THREE.Scene, biome: BiomeDefinition): THREE.Grou
     clouds.add(cg);
   }
 
-  // Rolling pastel mountains framing the horizon
+  // Distant pastel mountains placed strictly OUTSIDE the valley (inner edge >= 128 >> valleyRadius 96!)
   const hillMat = stdMat(biome.hillFar, { roughness: 0.92 });
   for (let i = 0; i < 20; i++) {
     const angle = (i / 20) * Math.PI * 2;
-    const hill = new THREE.Mesh(new THREE.SphereGeometry(30 + (i % 3) * 10, 14, 10), hillMat);
-    hill.scale.set(1.45, 0.68, 1.1);
-    hill.position.set(Math.cos(angle) * 130, -5, Math.sin(angle) * 130);
+    const baseR = 24 + (i % 3) * 6; // max 36 -> scaled X max 45; 178 - 45 = 133 >> 96!
+    const hill = new THREE.Mesh(new THREE.SphereGeometry(baseR, 14, 10), hillMat);
+    hill.scale.set(1.25, 0.72, 1.1);
+    hill.position.set(Math.cos(angle) * 178, -6, Math.sin(angle) * 178);
     scene.add(hill);
   }
 
@@ -704,8 +718,8 @@ function buildTerrainAndWildflowers(
   track: SplineTrack3D,
 ) {
   const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(162, 64),
-    stdMat(biome.groundTop, { map: getGroundTexture(biome, 28), roughness: 0.92 }),
+    new THREE.CircleGeometry(215, 64),
+    stdMat(biome.groundTop, { map: getGroundTexture(biome, 34), roughness: 0.92 }),
   );
   ground.rotation.x = -Math.PI * 0.5;
   ground.receiveShadow = true;
@@ -780,7 +794,7 @@ function buildSplineTrack3D(
   scene: THREE.Scene,
   track: SplineTrack3D,
   biome: BiomeDefinition,
-): { boostPadMeshes: THREE.Mesh[] } {
+): { boostPadMeshes: THREE.Mesh[]; trackGateMeshes: THREE.Object3D[] } {
   const samples = track.samples;
   const n = samples.length;
   const hw = track.halfWidth;
@@ -833,6 +847,10 @@ function buildSplineTrack3D(
   const railMat = stdMat(PALETTE.lavenderSoft, { roughness: 0.55 });
   const chevMat = stdMat(PALETTE.goldBright, { emissive: PALETTE.gold, emissiveIntensity: 0.35 });
 
+  // Build Track Guardrails: always-solid outer/bridge rails + mode-toggled gate rails (open wide archways in Explore!)
+  const exploreGateIndices = new Set([0, 2, 4, 38, 40, 42, 78, 80, 82, 118, 120, 122]);
+  const trackGateMeshes: THREE.Object3D[] = [];
+
   for (let i = 0; i < n; i += 2) {
     const s = samples[i];
     const next = samples[(i + 2) % n];
@@ -852,25 +870,27 @@ function buildSplineTrack3D(
       }
     }
 
-    // Continuous trackside pastel rail posts & horizontal bars on both left & right!
+    // Continuous double-bar trackside guardrails on both left & right!
+    const isGateSlot = !s.isBridge && exploreGateIndices.has(i);
     for (const side of [-1, 1]) {
       const rOff = (hw + 0.45) * side;
       const px = s.x + s.nx * rOff;
       const py = s.y;
       const pz = s.z + s.nz * rOff;
 
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 1.45, 8), postMat);
-      post.position.set(px, py + 0.72, pz);
+      const segGroup = new THREE.Group();
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 1.55, 8), postMat);
+      post.position.set(px, py + 0.78, pz);
       post.castShadow = true;
-      scene.add(post);
+      segGroup.add(post);
 
       if (i % 4 === 0) {
         const cap = new THREE.Mesh(
-          new THREE.SphereGeometry(0.22, 8, 8),
+          new THREE.SphereGeometry(0.24, 8, 8),
           stdMat(i % 8 === 0 ? PALETTE.rosePink : biome.accentColor),
         );
-        cap.position.set(px, py + 1.52, pz);
-        scene.add(cap);
+        cap.position.set(px, py + 1.62, pz);
+        segGroup.add(cap);
       }
 
       const npx = next.x + next.nx * rOff;
@@ -878,11 +898,16 @@ function buildSplineTrack3D(
       const npz = next.z + next.nz * rOff;
       const segLen = Math.hypot(npx - px, npz - pz);
       if (segLen < 12) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, segLen), railMat);
-        bar.position.set((px + npx) * 0.5, (py + npy) * 0.5 + 1.1, (pz + npz) * 0.5);
-        bar.lookAt(npx, npy + 1.1, npz);
-        scene.add(bar);
+        for (const barY of [0.68, 1.22]) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.16, segLen), railMat);
+          bar.position.set((px + npx) * 0.5, (py + npy) * 0.5 + barY, (pz + npz) * 0.5);
+          bar.lookAt(npx, npy + barY, npz);
+          segGroup.add(bar);
+        }
       }
+
+      scene.add(segGroup);
+      if (isGateSlot) trackGateMeshes.push(segGroup);
     }
 
     // Painted golden directional chevrons along the track centerline
@@ -938,7 +963,7 @@ function buildSplineTrack3D(
     boostPadMeshes.push(pad);
   }
 
-  return { boostPadMeshes };
+  return { boostPadMeshes, trackGateMeshes };
 }
 
 function buildArenaFenceAndGates(scene: THREE.Scene, biome: BiomeDefinition): THREE.Group {

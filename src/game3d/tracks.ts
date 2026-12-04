@@ -82,28 +82,28 @@ function getBiomeControlPoints(biomeId: BiomeId): {
       };
 
     case 'sakura':
-      // True Elevated Blossom Overpass Figure-8 Loop! (Upper cherry bridge crosses over lower petal lane at z=-46!)
+      // True Elevated Blossom Overpass Figure-8 Loop! (Upper cherry bridge crosses over lower petal lane at z=-42!)
       return {
         name: 'Sakura Bridge Overpass',
         hasOverpass: true,
         tunnelRange: null,
         points: [
           { x: 0, y: 0, z: 44 },
-          { x: 42, y: 0, z: 46 },
-          { x: 72, y: 0, z: 16 },
-          { x: 62, y: 0, z: -26 },
-          { x: 28, y: 0, z: -44 },
-          { x: 0, y: 0, z: -46 },     // Lower underpass lane!
-          { x: -34, y: 0, z: -48 },
-          { x: -66, y: 0.6, z: -64 },
-          { x: -42, y: 2.8, z: -78 }, // Climbing toward blossom bridge!
-          { x: 0, y: 4.6, z: -46 },   // Elevated Sakura Overpass Bridge crossing cleanly above!
-          { x: 36, y: 2.2, z: -66 },
-          { x: 16, y: 0.4, z: -80 },
-          { x: -26, y: 0, z: -68 },
-          { x: -64, y: 0, z: -24 },
-          { x: -70, y: 0, z: 22 },
-          { x: -40, y: 0, z: 46 },
+          { x: 38, y: 0, z: 44 },
+          { x: 66, y: 0, z: 16 },
+          { x: 56, y: 0, z: -24 },
+          { x: 24, y: 0, z: -40 },
+          { x: 0, y: 0, z: -42 },     // Lower underpass lane!
+          { x: -30, y: 0, z: -44 },
+          { x: -52, y: 0.6, z: -56 },
+          { x: -34, y: 2.8, z: -68 }, // Climbing toward blossom bridge!
+          { x: 0, y: 4.6, z: -42 },   // Elevated Sakura Overpass Bridge crossing cleanly above!
+          { x: 32, y: 2.2, z: -58 },
+          { x: 14, y: 0.4, z: -70 },
+          { x: -22, y: 0, z: -60 },
+          { x: -58, y: 0, z: -22 },
+          { x: -64, y: 0, z: 22 },
+          { x: -38, y: 0, z: 44 },
         ],
       };
 
@@ -115,17 +115,17 @@ function getBiomeControlPoints(biomeId: BiomeId): {
         tunnelRange: [56, 78],
         points: [
           { x: 0, y: 0, z: 44 },
-          { x: 38, y: 0, z: 50 },
-          { x: 72, y: 1.2, z: 24 },
-          { x: 54, y: 2.6, z: -2 },
-          { x: 76, y: 1.8, z: -34 },
-          { x: 44, y: 0.4, z: -56 }, // Entering Sparkling Ice Crystal Tunnel!
-          { x: 0, y: 0, z: -60 },    // Inside Ice Tunnel!
-          { x: -42, y: 0.5, z: -54 },
-          { x: -74, y: 2.4, z: -28 },
-          { x: -50, y: 1.4, z: 2 },
-          { x: -72, y: 0.4, z: 32 },
-          { x: -38, y: 0, z: 50 },
+          { x: 36, y: 0, z: 48 },
+          { x: 66, y: 1.2, z: 22 },
+          { x: 50, y: 2.6, z: -2 },
+          { x: 68, y: 1.8, z: -30 },
+          { x: 40, y: 0.4, z: -54 }, // Entering Sparkling Ice Crystal Tunnel!
+          { x: 0, y: 0, z: -58 },    // Inside Ice Tunnel!
+          { x: -40, y: 0.5, z: -52 },
+          { x: -66, y: 2.4, z: -26 },
+          { x: -48, y: 1.4, z: 2 },
+          { x: -66, y: 0.4, z: 30 },
+          { x: -36, y: 0, z: 48 },
         ],
       };
 
@@ -137,17 +137,17 @@ function getBiomeControlPoints(biomeId: BiomeId): {
         tunnelRange: null,
         points: [
           { x: 0, y: 0, z: 44 },
-          { x: 44, y: 0.8, z: 42 },
-          { x: 76, y: 2.5, z: 12 },
-          { x: 54, y: 0.5, z: -12 },
-          { x: 74, y: 2.2, z: -42 },
-          { x: 36, y: 1.4, z: -62 },
-          { x: 0, y: 0, z: -48 },
-          { x: -34, y: 1.2, z: -64 },
-          { x: -72, y: 2.6, z: -38 },
-          { x: -52, y: 0.6, z: -4 },
-          { x: -74, y: 1.8, z: 28 },
-          { x: -42, y: 0.4, z: 48 },
+          { x: 40, y: 0.8, z: 42 },
+          { x: 68, y: 2.5, z: 12 },
+          { x: 50, y: 0.5, z: -12 },
+          { x: 66, y: 2.2, z: -38 },
+          { x: 34, y: 1.4, z: -58 },
+          { x: 0, y: 0, z: -46 },
+          { x: -32, y: 1.2, z: -60 },
+          { x: -64, y: 2.6, z: -36 },
+          { x: -48, y: 0.6, z: -4 },
+          { x: -66, y: 1.8, z: 26 },
+          { x: -40, y: 0.4, z: 46 },
         ],
       };
 
@@ -159,18 +159,18 @@ function getBiomeControlPoints(biomeId: BiomeId): {
         tunnelRange: [96, 112],
         points: [
           { x: 0, y: 0, z: 44 },
-          { x: 32, y: 0, z: 56 },
-          { x: 68, y: 1.4, z: 38 },
-          { x: 52, y: 0.4, z: 12 },
-          { x: 76, y: 1.6, z: -14 },
-          { x: 56, y: 0.8, z: -46 },
-          { x: 18, y: 0, z: -40 },
-          { x: -4, y: 1.4, z: -64 },
-          { x: -46, y: 1.8, z: -56 },
-          { x: -72, y: 0.6, z: -22 },
-          { x: -50, y: 0, z: 6 },
-          { x: -72, y: 1.2, z: 34 },
-          { x: -36, y: 0.4, z: 54 },
+          { x: 30, y: 0, z: 54 },
+          { x: 62, y: 1.4, z: 36 },
+          { x: 48, y: 0.4, z: 12 },
+          { x: 68, y: 1.6, z: -14 },
+          { x: 52, y: 0.8, z: -44 },
+          { x: 18, y: 0, z: -38 },
+          { x: -4, y: 1.4, z: -60 },
+          { x: -44, y: 1.8, z: -54 },
+          { x: -66, y: 0.6, z: -20 },
+          { x: -48, y: 0, z: 6 },
+          { x: -66, y: 1.2, z: 32 },
+          { x: -34, y: 0.4, z: 52 },
         ],
       };
   }

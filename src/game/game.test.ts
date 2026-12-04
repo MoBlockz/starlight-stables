@@ -44,11 +44,21 @@ describe('Starlight Stables 3D — Visual & Storybook Philosophy Invariants', ()
         expect(h.height).toBeLessThan(apex * 0.72);
       }
 
-      // Non-circular check: radial distance from origin varies significantly around every track!
+      // Non-circular check: radial distance from origin varies significantly around every track,
+      // AND every single track sample stays strictly inside valleyRadius (with generous clearance from mountains)!
       const radii = layout.track.samples.map((s) => Math.hypot(s.x, s.z));
       const minR = Math.min(...radii);
       const maxR = Math.max(...radii);
       expect(maxR - minR).toBeGreaterThan(18);
+      expect(maxR).toBeLessThan(86);
+
+      // Every single scenery tree stays cleanly off the racetrack!
+      for (const t of layout.trees) {
+        const minD = Math.min(
+          ...layout.track.samples.map((s) => Math.hypot(t.x - s.x, t.z - s.z)),
+        );
+        expect(minD).toBeGreaterThanOrEqual(layout.track.halfWidth + 5.0);
+      }
     }
 
     expect(trackNames.size).toBe(5);
