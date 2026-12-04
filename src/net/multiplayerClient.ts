@@ -45,8 +45,16 @@ export class MultiplayerClient {
       return;
     }
 
+    const configuredUrl = import.meta.env.VITE_WS_URL as string | undefined;
+    // On static hosts like GitHub Pages (with no relay URL configured), skip opening /ws cleanly
+    if (!configuredUrl && window.location.hostname.endsWith('.github.io')) {
+      this.connected = false;
+      this.events.onStatusChange?.(false);
+      return;
+    }
+
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${window.location.host}/ws`;
+    const url = configuredUrl || `${protocol}//${window.location.host}/ws`;
 
     try {
       const ws = new WebSocket(url);
